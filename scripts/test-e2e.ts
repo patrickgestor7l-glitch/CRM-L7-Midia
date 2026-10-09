@@ -64,6 +64,7 @@ async function passo(nome: string, page: Page, fn: () => Promise<void>) {
     resultados.push({ passo: rotulo, ok: false, erro: (e as Error).message.split('\n')[0] });
     process.stdout.write(`  ✗ ${rotulo}\n      ${(e as Error).message.split('\n')[0]}\n`);
   } finally {
+    await page.waitForTimeout(300); // deixa animações de entrada terminarem antes da captura
     await page.screenshot({ path: `${saida}/${String(n).padStart(2, '0')}-${nome.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.png` });
   }
 }

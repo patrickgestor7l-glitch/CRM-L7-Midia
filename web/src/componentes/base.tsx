@@ -51,6 +51,16 @@ export function Vazio({ titulo, texto, acao }: { titulo: string; texto?: string;
 }
 
 export function Falha({ erro, tentar }: { erro: ErroApi; tentar?: () => void }) {
+  // 404: o registro não existe para esta empresa. Tentar de novo não muda
+  // nada, então o botão só aparece para falhas que podem ser passageiras.
+  if (erro.status === 404) {
+    return (
+      <div className="estado" role="alert">
+        <h2>{erro.message}</h2>
+        <p>Ele pode ter sido removido ou pertencer a outra empresa.</p>
+      </div>
+    );
+  }
   return (
     <div className="estado estado-erro" role="alert">
       <h2>Não foi possível carregar</h2>
