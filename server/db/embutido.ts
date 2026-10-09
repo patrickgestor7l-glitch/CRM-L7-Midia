@@ -30,6 +30,8 @@ export async function iniciarPostgresEmbutido(o: {
     password: o.senhaAdmin,
     port: o.porta,
     persistent: true,
+    // Sem isto, no Windows o cluster nasce em WIN1252 e rejeita acentos e símbolos.
+    initdbFlags: ['--encoding=UTF8', '--locale=C'],
     // Postgres recusa rodar como root. Em contêineres que rodam como root,
     // a biblioteca cria e usa um usuário de sistema 'postgres'.
     createPostgresUser: typeof process.getuid === 'function' && process.getuid() === 0,

@@ -60,10 +60,14 @@ export async function provisionarRolesEBanco(o: OpcoesProvisionamento): Promise<
 
     const banco = await admin.query('SELECT 1 FROM pg_database WHERE datname = $1', [o.nomeBanco]);
     if (banco.rowCount === 0) {
-      await admin.query(`CREATE DATABASE ${admin.escapeIdentifier(o.nomeBanco)} OWNER crm_owner`);
+      await admin.query(`CREATE DATABASE ${admin.escapeIdentifier(o.nomeBanco)} OWNER crm_owner TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C'`);
       log(`banco ${o.nomeBanco} criado`);
     }
     const id = admin.escapeIdentifier(o.nomeBanco);
+    const cod = await admin.query('SELECT pg_encoding_to_char(encoding) AS e FROM pg_database WHERE datname = $1', [o.nomeBanco]);
+    if (cod.rows[0]?.e !== 'UTF8') {
+      throw new Error(`O banco ${o.nomeBanco} foi criado em ${cod.rows[0]?.e}, mas o CRM exige UTF8. Rode "npm run demo:reset" para recriá-lo.`);
+    }
     await admin.query(`REVOKE ALL ON DATABASE ${id} FROM PUBLIC`);
     await admin.query(`GRANT CONNECT, TEMPORARY ON DATABASE ${id} TO crm_app`);
   } finally {
