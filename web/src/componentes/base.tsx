@@ -57,7 +57,7 @@ export function Falha({ erro, tentar }: { erro: ErroApi; tentar?: () => void }) 
     return (
       <div className="estado" role="alert">
         <h2>{erro.message}</h2>
-        <p>Ele pode ter sido removido ou pertencer a outra empresa.</p>
+        <p>O registro pode ter sido removido ou pertencer a outra empresa.</p>
       </div>
     );
   }
