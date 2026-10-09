@@ -1,0 +1,20 @@
+{
+  "_fonte": "docs.uazapi.com/webhook/messages — exemplo oficial 'Mensagem de texto recebida', consultado 08/10/2026. Identificadores fictícios.",
+  "EventType": "messages",
+  "owner": "5511999999999",
+  "token": "TOKEN_DA_INSTANCIA_FICTICIO",
+  "BaseUrl": "https://seu-servidor.example",
+  "instanceName": "Atendimento",
+  "message": {
+    "id": "5511999999999:MSG_EXEMPLO",
+    "messageid": "MSG_EXEMPLO",
+    "chatid": "5511888888888@s.whatsapp.net",
+    "sender": "5511888888888@s.whatsapp.net",
+    "senderName": "Contato de exemplo",
+    "fromMe": false,
+    "isGroup": false,
+    "messageType": "Conversation",
+    "text": "Olá, preciso de ajuda.",
+    "messageTimestamp": 1788868800000
+  }
+}

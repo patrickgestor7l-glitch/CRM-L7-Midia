@@ -1,0 +1,20 @@
+{
+  "_fonte": "Estrutura de GroupReceipts conforme /webhook/messages_update e o guia 'Entrega e status'. HIPOTÉTICO: a doc descreve os campos mas não publica exemplo completo deste caso.",
+  "EventType": "messages_update",
+  "owner": "5511999999999",
+  "token": "TOKEN_DA_INSTANCIA_FICTICIO",
+  "BaseUrl": "https://seu-servidor.example",
+  "type": "GroupReceipts",
+  "event": {
+    "Chat": "120363000000000000@g.us",
+    "chatid": "120363000000000000@g.us",
+    "MessageIDs": ["MSG_GRUPO"],
+    "Type": "GroupReceipts",
+    "IsFromMe": true,
+    "IsGroup": true,
+    "Receipts": [
+      { "participant": "5511777777777@s.whatsapp.net", "state": "Delivered", "timestamp": 1788868800 },
+      { "participant": "5511666666666@s.whatsapp.net", "state": "Read", "timestamp": 1788868830 }
+    ]
+  }
+}

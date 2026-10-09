@@ -1,0 +1,32 @@
+{
+  "_fonte": "⚠️ HIPOTÉTICO. NÃO É PAYLOAD OFICIAL. A doc da Uazapi v2.6.0 NÃO documenta ctwa_clid, referral nem source_id no evento 'messages'. Esta fixture modela a hipótese de que o contextInfo bruto do WhatsApp trafegue dentro de 'content' (descrito como 'variável, sem formato único'). Serve APENAS para exercitar a varredura de atribuição. Só o spike S-01, contra anúncio real, pode confirmar ou refutar este formato.",
+  "EventType": "messages",
+  "owner": "5511999999999",
+  "token": "TOKEN_DA_INSTANCIA_FICTICIO",
+  "BaseUrl": "https://seu-servidor.example",
+  "message": {
+    "id": "5511999999999:MSG_ADS",
+    "messageid": "MSG_ADS",
+    "chatid": "5511888888888@s.whatsapp.net",
+    "sender": "5511888888888@s.whatsapp.net",
+    "senderName": "Lead do anuncio",
+    "fromMe": false,
+    "isGroup": false,
+    "messageType": "ExtendedTextMessage",
+    "text": "Vi o anuncio, quero saber os valores",
+    "messageTimestamp": 1788868800000,
+    "content": {
+      "contextInfo": {
+        "conversionSource": "FB_Ads",
+        "externalAdReply": {
+          "title": "Harmonizacao facial",
+          "headline": "Avaliacao gratuita esta semana",
+          "sourceId": "120210000000000000",
+          "sourceType": "ad",
+          "sourceUrl": "https://fb.me/EXEMPLO",
+          "ctwa_clid": "ARAkLkA8rmlFeiCktEJQ_EXEMPLO_FICTICIO_NAO_REAL"
+        }
+      }
+    }
+  }
+}

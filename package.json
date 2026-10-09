@@ -1,0 +1,41 @@
+{
+  "name": "crm-l7",
+  "version": "0.2.0",
+  "private": true,
+  "description": "CRM L7 — primeiro núcleo funcional: caixa de entrada, funil, contatos e oportunidades sobre Postgres com isolamento por RLS.",
+  "type": "module",
+  "engines": { "node": ">=22.6.0" },
+  "scripts": {
+    "demo": "npm run build:web && node --experimental-strip-types scripts/dev.ts",
+    "demo:reset": "npm run build:web && node --experimental-strip-types scripts/dev.ts --reset",
+    "start": "node --experimental-strip-types server/main.ts",
+    "db:migrate": "node --experimental-strip-types scripts/migrate.ts",
+    "db:seed": "node --experimental-strip-types scripts/seed.ts",
+    "build:web": "vite build web --emptyOutDir",
+    "dev:web": "vite web",
+    "test": "npm run test:unit && npm run test:integracao",
+    "test:unit": "node --experimental-strip-types --test test/unit/*.test.ts",
+    "test:integracao": "node --experimental-strip-types scripts/test-integracao.ts",
+    "test:e2e": "npm run build:web && node --experimental-strip-types scripts/test-e2e.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p web/tsconfig.json",
+    "verificar": "npm run typecheck && npm test && npm run test:e2e"
+  },
+  "dependencies": {
+    "@fontsource-variable/onest": "5.1.1",
+    "embedded-postgres": "17.10.0-beta.17",
+    "pg": "8.13.1",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "zod": "3.23.8"
+  },
+  "devDependencies": {
+    "@types/node": "22.10.2",
+    "@types/pg": "8.11.10",
+    "@types/react": "18.3.12",
+    "@types/react-dom": "18.3.1",
+    "@vitejs/plugin-react": "4.3.4",
+    "playwright-core": "1.56.1",
+    "typescript": "5.7.2",
+    "vite": "5.4.11"
+  }
+}

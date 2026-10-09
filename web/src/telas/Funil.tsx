@@ -1,0 +1,151 @@
+import { useState, type DragEvent } from 'react';
+import type { KanbanDTO, OportunidadeDTO } from '../../../server/compartilhado/tipos.ts';
+import { api, ErroApi } from '../lib/api.ts';
+import { useCarga } from '../lib/dados.ts';
+import { dinheiro, dinheiroCurto, nomeOuTelefone, tempoRelativo } from '../lib/formato.ts';
+import { definirParametro, useLocal } from '../lib/navegacao.ts';
+import { Avatar, Carregando, Falha, useAviso, Vazio } from '../componentes/base.tsx';
+import { useApoio } from '../componentes/contexto.tsx';
+import { GavetaOportunidade } from '../componentes/oportunidade.tsx';
+
+export function Funil() {
+  const avisar = useAviso();
+  const { versao, sinalizarMudanca } = useApoio();
+  const { busca } = useLocal();
+  const aberta = busca.get('op');
+  const carga = useCarga(() => api.get<KanbanDTO>('/api/kanban'), [versao], 15000);
+  const [arrastando, setArrastando] = useState<string | null>(null);
+  const [alvo, setAlvo] = useState<string | null>(null);
+  const [movendo, setMovendo] = useState<string | null>(null);
+
+  /** Move de forma otimista; se o servidor recusar, o cartão volta. */
+  async function mover(opId: string, etapaId: string) {
+    const k = carga.dados;
+    if (!k) return;
+    const op = k.colunas.flatMap((c) => c.oportunidades).find((o) => o.id === opId);
+    if (!op || op.etapaId === etapaId) return;
+    const antes = k;
+    const etapaNome = k.pipeline.etapas.find((e) => e.id === etapaId)?.nome ?? '';
+    carga.definir((atual) => atual && reposicionar(atual, opId, etapaId, etapaNome));
+    setMovendo(opId);
+    try {
+      await api.patch(`/api/oportunidades/${opId}`, { etapaId });
+      avisar(`${nomeOuTelefone(op.contatoNome, op.contatoTelefone)} movido para ${etapaNome}`);
+      sinalizarMudanca();
+    } catch (e) {
+      carga.definir(() => antes);
+      avisar(e instanceof ErroApi ? `Não foi possível mover: ${e.message}` : 'Não foi possível mover o cartão.', { erro: true });
+    } finally {
+      setMovendo(null);
+    }
+  }
+
+  if (carga.erro && !carga.dados) return <Falha erro={carga.erro} tentar={() => carga.recarregar()} />;
+  if (!carga.dados) return <Carregando />;
+  const k = carga.dados;
+
+  return (
+    <div className="funil">
+      <div className="totais">
+        <div className="total">
+          <span className="rotulo">Pipeline aberto</span>
+          <strong>{dinheiro(k.totais.pipelineAbertoCents)}</strong>
+          <small>{k.totais.quantidadeAbertas} oportunidades em aberto · valor estimado</small>
+        </div>
+        <div className="total">
+          <span className="rotulo">Vendas fechadas</span>
+          <strong>{dinheiro(k.totais.vendasFechadasCents)}</strong>
+          <small>{k.totais.quantidadeGanhas} ganhas · valor fechado</small>
+        </div>
+        <div className="total">
+          <span className="rotulo">Recebido</span>
+          <strong>{dinheiro(k.totais.recebidoCents)}</strong>
+          <small>Falta receber {dinheiro(Math.max(k.totais.vendasFechadasCents - k.totais.recebidoCents, 0))}</small>
+        </div>
+      </div>
+
+      {k.totais.quantidadeAbertas === 0 && (
+        <Vazio titulo="O funil está vazio" texto="Crie um lead ou simule uma mensagem recebida: a oportunidade aparece na primeira etapa." />
+      )}
+
+      <div className="colunas">
+        {k.colunas.map((col) => (
+          <section key={col.etapa.id} aria-label={col.etapa.nome}
+            className={`coluna${alvo === col.etapa.id ? ' alvo' : ''}`}
+            style={{ ['--cor-etapa' as string]: col.etapa.cor }}
+            onDragOver={(e: DragEvent) => { if (arrastando) { e.preventDefault(); setAlvo(col.etapa.id); } }}
+            onDragLeave={(e: DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setAlvo(null); }}
+            onDrop={(e: DragEvent) => {
+              e.preventDefault();
+              const id = e.dataTransfer.getData('text/plain');
+              setAlvo(null);
+              setArrastando(null);
+              if (id) void mover(id, col.etapa.id);
+            }}>
+            <div className="coluna-topo">
+              <h2>{col.etapa.nome}<span className="qtd num">{col.quantidade}</span></h2>
+              <div className="soma">{dinheiroCurto(col.somaEstimadaCents)}</div>
+            </div>
+            <div className="cartoes">
+              {col.oportunidades.length === 0 && <div className="coluna-vazia">Arraste um cartão para cá</div>}
+              {col.oportunidades.map((op) => (
+                <Cartao key={op.id} op={op} movendo={movendo === op.id} arrastando={arrastando === op.id}
+                  aoIniciar={() => setArrastando(op.id)} aoTerminar={() => { setArrastando(null); setAlvo(null); }}
+                  abrir={() => definirParametro('op', op.id)} />
+              ))}
+            </div>
+          </section>
+        ))}
+      </div>
+
+      {aberta && (
+        <GavetaOportunidade id={aberta} fechar={() => definirParametro('op', null)}
+          aoMudar={() => void carga.recarregar({ silencioso: true })} />
+      )}
+    </div>
+  );
+}
+
+function Cartao({ op, movendo, arrastando, aoIniciar, aoTerminar, abrir }: {
+  op: OportunidadeDTO; movendo: boolean; arrastando: boolean; aoIniciar: () => void; aoTerminar: () => void; abrir: () => void;
+}) {
+  return (
+    // div com role=button, não <button>: o Firefox não arrasta elementos <button>.
+    <div
+      role="button"
+      tabIndex={0}
+      className={`cartao${movendo ? ' movendo' : ''}${arrastando ? ' arrastando' : ''}`}
+      draggable
+      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); abrir(); } }}
+      onDragStart={(e) => { e.dataTransfer.setData('text/plain', op.id); e.dataTransfer.effectAllowed = 'move'; aoIniciar(); }}
+      onDragEnd={aoTerminar}
+      onClick={abrir}
+      aria-label={`${nomeOuTelefone(op.contatoNome, op.contatoTelefone)}, ${op.titulo}. Abrir detalhes`}
+      data-oportunidade={op.id}
+    >
+      <span className="nome">{nomeOuTelefone(op.contatoNome, op.contatoTelefone)}</span>
+      <span className="titulo">{op.titulo}</span>
+      <span className="base">
+        <span className="valor">{op.valorEstimadoCents != null ? dinheiro(op.valorEstimadoCents) : 'Sem valor'}</span>
+        <span>{tempoRelativo(op.ultimaInteracaoEm)}</span>
+      </span>
+      <span className="base">
+        <span className="resp"><Avatar nome={op.responsavelNome} /><span>{op.responsavelNome ?? 'Sem responsável'}</span></span>
+      </span>
+    </div>
+  );
+}
+
+function reposicionar(k: KanbanDTO, opId: string, etapaId: string, etapaNome: string): KanbanDTO {
+  const op = k.colunas.flatMap((c) => c.oportunidades).find((o) => o.id === opId);
+  if (!op) return k;
+  const movida = { ...op, etapaId, etapaNome, ultimaInteracaoEm: op.ultimaInteracaoEm };
+  return {
+    ...k,
+    colunas: k.colunas.map((c) => {
+      let ops = c.oportunidades.filter((o) => o.id !== opId);
+      if (c.etapa.id === etapaId) ops = [movida, ...ops];
+      return { ...c, oportunidades: ops, quantidade: ops.length, somaEstimadaCents: ops.reduce((s, o) => s + (o.valorEstimadoCents ?? 0), 0) };
+    }),
+  };
+}

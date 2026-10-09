@@ -1,0 +1,85 @@
+/**
+ * Linhas do banco → contratos da API.
+ * Toda consulta daqui roda dentro de comTenant: o RLS já filtrou o tenant.
+ */
+import type { ContatoDTO, MensagemDTO, OportunidadeDTO, StatusComercial } from '../compartilhado/tipos.ts';
+
+type Linha = Record<string, unknown>;
+
+export const iso = (v: unknown): string | null => (v instanceof Date ? v.toISOString() : v == null ? null : String(v));
+export const isoObrig = (v: unknown): string => iso(v) ?? '';
+const num = (v: unknown): number | null => (v == null ? null : Number(v));
+const txt = (v: unknown): string | null => (v == null ? null : String(v));
+
+export const SELECT_OPORTUNIDADE = `
+  SELECT o.*, c.nome AS contato_nome, c.telefone_e164 AS contato_telefone,
+         e.nome AS etapa_nome, u.nome AS responsavel_nome, mp.nome AS motivo_nome
+    FROM oportunidade o
+    JOIN contato c ON c.id = o.contato_id
+    JOIN etapa   e ON e.id = o.etapa_id
+    LEFT JOIN usuario      u  ON u.id  = o.responsavel_id
+    LEFT JOIN motivo_perda mp ON mp.id = o.motivo_perda_id`;
+
+export function paraOportunidade(r: Linha): OportunidadeDTO {
+  const fechado = num(r['valor_fechado_cents']);
+  const recebido = num(r['valor_recebido_cents']);
+  const status = r['status_comercial'] as StatusComercial;
+  return {
+    id: String(r['id']),
+    titulo: String(r['titulo']),
+    contatoId: String(r['contato_id']),
+    contatoNome: txt(r['contato_nome']),
+    contatoTelefone: String(r['contato_telefone']),
+    conversaId: txt(r['conversa_id']),
+    anteriorId: txt(r['anterior_id']),
+    pipelineId: String(r['pipeline_id']),
+    etapaId: String(r['etapa_id']),
+    etapaNome: String(r['etapa_nome']),
+    responsavelId: txt(r['responsavel_id']),
+    responsavelNome: txt(r['responsavel_nome']),
+    statusComercial: status,
+    motivoPerdaId: txt(r['motivo_perda_id']),
+    motivoPerdaNome: txt(r['motivo_nome']),
+    moeda: String(r['moeda']),
+    valorEstimadoCents: num(r['valor_estimado_cents']),
+    valorPropostaCents: num(r['valor_proposta_cents']),
+    valorFechadoCents: fechado,
+    valorRecebidoCents: recebido,
+    saldoEmAbertoCents: status === 'ganho' && fechado != null ? Math.max(fechado - (recebido ?? 0), 0) : null,
+    dataPrevistaFechamento: txt(r['data_prevista_fechamento']),
+    dataVenda: txt(r['data_venda']),
+    ultimaInteracaoEm: iso(r['ultima_interacao_em']),
+    criadaEm: isoObrig(r['criada_em']),
+    atualizadoEm: isoObrig(r['atualizado_em']),
+  };
+}
+
+export function paraContato(r: Linha): ContatoDTO {
+  return {
+    id: String(r['id']),
+    nome: txt(r['nome']),
+    telefone: String(r['telefone_e164']),
+    email: txt(r['email']),
+    observacoes: txt(r['observacoes']),
+    origem: txt(r['origem']),
+    criadoEm: isoObrig(r['criado_em']),
+    atualizadoEm: isoObrig(r['atualizado_em']),
+  };
+}
+
+export function paraMensagem(r: Linha): MensagemDTO {
+  return {
+    id: String(r['id']),
+    direcao: r['direcao'] as 'entrada' | 'saida',
+    texto: txt(r['texto']),
+    origem: r['origem'] as MensagemDTO['origem'],
+    simulada: r['simulada'] === true,
+    notaInterna: r['nota_interna'] === true,
+    status: txt(r['status']),
+    autorNome: txt(r['autor_nome']),
+    criadoEm: isoObrig(r['criado_em']),
+  };
+}
+
+const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+export const formatarCentavos = (v: unknown): string => (v == null ? '—' : BRL.format(Number(v) / 100));

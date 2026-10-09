@@ -1,0 +1,23 @@
+{
+  "_fonte": "docs.uazapi.com/webhook/messages_update — exemplo oficial 'ReadReceipt', consultado 08/10/2026.",
+  "EventType": "messages_update",
+  "owner": "5511999999999",
+  "token": "TOKEN_DA_INSTANCIA_FICTICIO",
+  "BaseUrl": "https://seu-servidor.example",
+  "instanceName": "Atendimento",
+  "type": "ReadReceipt",
+  "state": "Read",
+  "event": {
+    "Chat": "5511888888888@s.whatsapp.net",
+    "chatid": "5511888888888@s.whatsapp.net",
+    "chatlid": null,
+    "Sender": "5511888888888@s.whatsapp.net",
+    "sender_pn": "5511888888888@s.whatsapp.net",
+    "sender_lid": null,
+    "MessageIDs": ["MSG_EXEMPLO"],
+    "Timestamp": 1788868800,
+    "Type": "Read",
+    "IsFromMe": true,
+    "IsGroup": false
+  }
+}
