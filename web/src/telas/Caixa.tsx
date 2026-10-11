@@ -7,7 +7,7 @@ import { useCarga } from '../lib/dados.ts';
 import { dinheiro, horaMensagem, nomeOuTelefone, telefone, tempoRelativo } from '../lib/formato.ts';
 import { definirParametro, useLocal } from '../lib/navegacao.ts';
 import {
-  Avatar, Campo, CampoDinheiro, Carregando, EstadoSalvar, Falha, SeloSimulado, useAviso, Vazio,
+  Avatar, Campo, CampoDinheiro, Carregando, EstadoSalvar, Falha, SeloSimulado, SeloStatus, useAviso, Vazio,
 } from '../componentes/base.tsx';
 import { useApoio } from '../componentes/contexto.tsx';
 import {
@@ -107,14 +107,33 @@ function separarPorDia(msgs: MensagemDTO[]) {
   return grupos;
 }
 
+/** Status de entrega de mensagem enviada de verdade pelo WhatsApp. */
+function statusEnvio(status: string | null): { texto: string; falha: boolean } | null {
+  switch (status) {
+    case 'Queued': return { texto: 'enviando…', falha: false };
+    case 'Sent': return { texto: 'enviada ✓', falha: false };
+    case 'Delivered': return { texto: 'entregue ✓✓', falha: false };
+    case 'Read':
+    case 'Played': return { texto: 'lida ✓✓', falha: false };
+    case 'Failed':
+    case 'Expired':
+    case 'Canceled': return { texto: 'falha ao enviar', falha: true };
+    default: return null;
+  }
+}
+
 function Balao({ m }: { m: MensagemDTO }) {
   const classe = m.notaInterna ? 'balao nota' : `balao ${m.direcao}${m.simulada ? ' simulado' : ''}`;
+  // Saída real pela interface: mostra o status de entrega em vez de selo de simulação.
+  const real = m.direcao === 'saida' && !m.simulada && !m.notaInterna && m.origem === 'interface';
+  const entrega = real ? statusEnvio(m.status) : null;
   return (
     <div className={classe}>
       {m.notaInterna && <div className="rotulo" style={{ marginBottom: 2 }}>Nota interna — só a equipe vê</div>}
       {m.texto}
       <div className="rodape">
         {m.simulada && <SeloSimulado texto={m.direcao === 'entrada' ? 'Recebida no simulador' : 'Resposta simulada — não enviada'} />}
+        {entrega && <span className={entrega.falha ? 'status-entrega falha' : 'status-entrega'}>{entrega.texto}</span>}
         {m.autorNome && <span>{m.autorNome}</span>}
         <span className="num">{horaMensagem(m.criadoEm)}</span>
       </div>
@@ -178,11 +197,7 @@ function Thread({ conversaId, aoMudar, painelAberto, alternarPainel }: {
           </div>
           <div className="controles">
             <label className="sr" htmlFor="cv-resp">Responsável pelo atendimento</label>
-            <select id="cv-resp" className="entrada seletor-compacto" title="Responsável pelo atendimento" value={cv.responsavelId ?? ''}
-              onChange={(e) => void atualizarConversa({ responsavelId: e.target.value || null })}>
-              <option value="">Sem responsável</option>
-              <ResponsaveisOpcoes />
-            </select>
+            <SeletorResponsavelConversa valor={cv.responsavelId} aoMudar={(v) => void atualizarConversa({ responsavelId: v })} />
             <button className="btn btn-pequeno" onClick={() => void atualizarConversa({ status: cv.status === 'aberta' ? 'fechada' : 'aberta' })}>
               {cv.status === 'aberta' ? 'Fechar conversa' : 'Reabrir conversa'}
             </button>
@@ -203,23 +218,27 @@ function Thread({ conversaId, aoMudar, painelAberto, alternarPainel }: {
 
         <form className={`compositor ${modo === 'nota' ? 'modo-nota' : 'modo-simulado'}`} onSubmit={registrar}>
           <div className="modos" role="group" aria-label="Tipo de registro">
-            <button type="button" aria-pressed={modo === 'simulada'} onClick={() => setModo('simulada')}>Resposta simulada</button>
+            <button type="button" aria-pressed={modo === 'simulada'} onClick={() => setModo('simulada')}>
+              {cv.canalConectado ? 'Mensagem' : 'Resposta simulada'}
+            </button>
             <button type="button" className="nota" aria-pressed={modo === 'nota'} onClick={() => setModo('nota')}>Nota interna</button>
           </div>
           <div className="linha">
-            <label className="sr" htmlFor="compor">{modo === 'nota' ? 'Escrever nota interna' : 'Escrever resposta'}</label>
+            <label className="sr" htmlFor="compor">{modo === 'nota' ? 'Escrever nota interna' : 'Escrever mensagem'}</label>
             <textarea id="compor" className="entrada" value={texto} onChange={(e) => setTexto(e.target.value)}
-              placeholder={modo === 'nota' ? 'Anotação para a equipe…' : 'Escreva a resposta…'}
+              placeholder={modo === 'nota' ? 'Anotação para a equipe…' : cv.canalConectado ? 'Escreva a mensagem…' : 'Escreva a resposta…'}
               onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void registrar(); }} />
             <button type="submit" className={`btn ${modo === 'nota' ? '' : 'btn-primario'}`} disabled={enviando || !texto.trim()}>
-              {modo === 'nota' ? 'Salvar nota' : 'Registrar resposta'}
+              {modo === 'nota' ? 'Salvar nota' : cv.canalConectado ? 'Enviar' : 'Registrar resposta'}
             </button>
           </div>
           <div className="aviso">
             {modo === 'nota'
               ? 'A nota fica só no CRM e não conta como resposta ao lead.'
-              : 'Fica registrada no CRM como simulada. Nada é enviado pelo WhatsApp nesta versão.'}
-            {' '}Ctrl+Enter registra.
+              : cv.canalConectado
+                ? 'Enviada de verdade pelo WhatsApp conectado.'
+                : 'Fica registrada no CRM como simulada. Nada é enviado pelo WhatsApp.'}
+            {' '}Ctrl+Enter {modo === 'nota' ? 'registra' : cv.canalConectado ? 'envia' : 'registra'}.
           </div>
         </form>
       </section>
@@ -232,9 +251,18 @@ function Thread({ conversaId, aoMudar, painelAberto, alternarPainel }: {
   );
 }
 
-function ResponsaveisOpcoes() {
-  const { usuarios } = useApoio();
-  return <>{usuarios.map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}</>;
+/** Atendente só pode assumir para si ou remover responsável. Admin/supervisor escolhe qualquer um. */
+function SeletorResponsavelConversa({ valor, aoMudar }: { valor: string | null; aoMudar: (v: string | null) => void }) {
+  const { usuarios, sessao } = useApoio();
+  const perm = sessao.permissoes;
+  const opcoes = perm.atribuirConversas ? usuarios : usuarios.filter((u) => u.id === sessao.usuario.id);
+  return (
+    <select id="cv-resp" className="entrada seletor-compacto" title="Responsável pelo atendimento" value={valor ?? ''}
+      onChange={(e) => aoMudar(e.target.value || null)}>
+      <option value="">Sem responsável</option>
+      {opcoes.map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}
+    </select>
+  );
 }
 
 /** Edição com salvamento automático ao sair do campo. */
@@ -257,6 +285,8 @@ function useCampoContato(contato: ContatoDTO, aoSalvar: (c: ContatoDTO) => void)
 }
 
 function PainelLead({ cv, aoMudar }: { cv: ConversaDetalheDTO; aoMudar: () => void }) {
+  const { sessao } = useApoio();
+  const perm = sessao.permissoes;
   const [contato, setContato] = useState(cv.contato);
   const [op, setOp] = useState<OportunidadeDTO | null>(cv.oportunidade);
   const [gaveta, setGaveta] = useState(false);
@@ -266,6 +296,7 @@ function PainelLead({ cv, aoMudar }: { cv: ConversaDetalheDTO; aoMudar: () => vo
 
   const { salvar: salvarContato, estado: estadoContato } = useCampoContato(contato, (c) => { setContato(c); aoMudar(); });
   const { salvar: salvarOp, estado: estadoOp } = useSalvarOportunidade((o) => { setOp(o); aoMudar(); });
+  const podeEditarOp = op ? (perm.editarTodasOportunidades || op.responsavelId === sessao.usuario.id) : false;
 
   const [nome, setNome] = useState(contato.nome ?? '');
   const [email, setEmail] = useState(contato.email ?? '');
@@ -280,22 +311,26 @@ function PainelLead({ cv, aoMudar }: { cv: ConversaDetalheDTO; aoMudar: () => vo
       <div className="secao">
         <div className="secao-titulo"><h3>Contato</h3><EstadoSalvar estado={estadoContato} /></div>
         <Campo id="pl-nome" rotulo="Nome">
-          <input id="pl-nome" className="entrada" value={nome} onChange={(e) => setNome(e.target.value)}
+          <input id="pl-nome" className="entrada" value={nome} disabled={!perm.editarContatos}
+            onChange={(e) => setNome(e.target.value)}
             onBlur={() => nome !== (contato.nome ?? '') && void salvarContato({ nome: nome || null })} />
         </Campo>
         <Campo id="pl-tel" rotulo="Telefone">
-          <input id="pl-tel" className="entrada num" inputMode="tel" value={tel} onChange={(e) => setTel(e.target.value)}
+          <input id="pl-tel" className="entrada num" inputMode="tel" value={tel} disabled={!perm.editarContatos}
+            onChange={(e) => setTel(e.target.value)}
             onBlur={async () => {
               if (tel === telefone(contato.telefone)) return;
               if (!(await salvarContato({ telefone: tel }))) setTel(telefone(contato.telefone));
             }} />
         </Campo>
         <Campo id="pl-email" rotulo="E-mail">
-          <input id="pl-email" className="entrada" type="email" value={email} onChange={(e) => setEmail(e.target.value)}
+          <input id="pl-email" className="entrada" type="email" value={email} disabled={!perm.editarContatos}
+            onChange={(e) => setEmail(e.target.value)}
             onBlur={() => email !== (contato.email ?? '') && void salvarContato({ email: email || null })} />
         </Campo>
         <Campo id="pl-obs" rotulo="Observações">
-          <textarea id="pl-obs" className="entrada" value={obs} onChange={(e) => setObs(e.target.value)}
+          <textarea id="pl-obs" className="entrada" value={obs} disabled={!perm.editarContatos}
+            onChange={(e) => setObs(e.target.value)}
             onBlur={() => obs !== (contato.observacoes ?? '') && void salvarContato({ observacoes: obs || null })} />
         </Campo>
       </div>
@@ -306,16 +341,21 @@ function PainelLead({ cv, aoMudar }: { cv: ConversaDetalheDTO; aoMudar: () => vo
             <div className="secao-titulo"><h3>{op.titulo}</h3><EstadoSalvar estado={estadoOp} /></div>
             <TrilhoEtapas etapaId={op.etapaId} />
             <Campo id="pl-etapa" rotulo="Etapa do funil">
-              <SeletorEtapa id="pl-etapa" valor={op.etapaId} aoMudar={(v) => void salvarOp(op.id, { etapaId: v })} />
+              <SeletorEtapa id="pl-etapa" valor={op.etapaId} desabilitado={!podeEditarOp} aoMudar={(v) => void salvarOp(op.id, { etapaId: v })} />
             </Campo>
             <Campo id="pl-resp" rotulo="Responsável pela oportunidade">
               <SeletorResponsavel id="pl-resp" valor={op.responsavelId} aoMudar={(v) => void salvarOp(op.id, { responsavelId: v })} />
             </Campo>
-            <CampoDinheiro id="pl-valor" rotulo="Valor estimado" valor={op.valorEstimadoCents}
-              aoSair={(v) => v !== op.valorEstimadoCents && void salvarOp(op.id, { valorEstimadoCents: v })} />
+            {perm.editarFinanceiro && (
+              <CampoDinheiro id="pl-valor" rotulo="Valor estimado" valor={op.valorEstimadoCents}
+                aoSair={(v) => v !== op.valorEstimadoCents && void salvarOp(op.id, { valorEstimadoCents: v })} />
+            )}
             <button className="btn btn-pequeno" onClick={() => setGaveta(true)}>Ver detalhes e histórico</button>
           </div>
-          <Resultado op={op} salvar={(p) => salvarOp(op.id, p)} />
+          {perm.editarFinanceiro && <Resultado op={op} salvar={(p) => salvarOp(op.id, p)} />}
+          {!perm.editarFinanceiro && op.statusComercial !== 'em_aberto' && (
+            <div className="secao"><div className="secao-titulo"><h3>Resultado</h3><SeloStatus status={op.statusComercial} /></div></div>
+          )}
           {op.statusComercial !== 'em_aberto' && (
             <div className="secao">
               <p className="mudo" style={{ margin: 0 }}>

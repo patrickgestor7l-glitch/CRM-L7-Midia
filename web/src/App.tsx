@@ -9,6 +9,7 @@ import { Caixa } from './telas/Caixa.tsx';
 import { Funil } from './telas/Funil.tsx';
 import { ContatoDetalhe, Contatos } from './telas/Contatos.tsx';
 import { Login } from './telas/Login.tsx';
+import { Configuracoes } from './telas/Configuracoes.tsx';
 
 type Estado =
   | { tipo: 'carregando' }
@@ -79,6 +80,7 @@ function Casca() {
   if (caminho.startsWith('/funil')) { titulo = 'Funil de vendas'; tela = <Funil />; }
   else if (contato) { titulo = 'Contato'; tela = <ContatoDetalhe key={contato[1]} id={contato[1]!} />; }
   else if (caminho.startsWith('/contatos')) { titulo = 'Contatos'; tela = <Contatos />; }
+  else if (caminho.startsWith('/configuracoes')) { titulo = 'Configurações'; tela = <Configuracoes />; }
 
   const link = (para: string, rotulo: ReactNode, extra?: ReactNode) => (
     <a href={para} aria-current={caminho.startsWith(para) ? 'page' : undefined}
@@ -98,6 +100,7 @@ function Casca() {
           {link('/caixa', <>Caixa<span className="nav-resto"> de entrada</span></>, pendentes ? <span className="contador num" aria-label={`${pendentes} não respondidas`}>{pendentes}</span> : null)}
           {link('/funil', 'Funil')}
           {link('/contatos', 'Contatos')}
+          {sessao.permissoes.gerenciarConfig && link('/configuracoes', <>Config<span className="nav-resto">urações</span></>)}
         </nav>
         <div className="lateral-rodape">
           <span className="empresa">{sessao.empresa.nome}</span>

@@ -4,6 +4,7 @@
  * (roles, migrações, RLS) e populado pelo mesmo seed da demonstração.
  */
 import type { AddressInfo } from 'node:net';
+import { randomBytes } from 'node:crypto';
 import pg from 'pg';
 import { provisionarTudo } from '../../server/db/provisionamento.ts';
 import { encerrarPool, iniciarPool } from '../../server/db/conexao.ts';
@@ -60,6 +61,12 @@ export interface ApiTeste {
   base: string;
   entrar: (email: string) => Promise<Cliente>;
   fechar: () => Promise<void>;
+  /** Opções capturadas por referência — mutar injecta config em runtime. */
+  opcoes: {
+    uazapi?: { serverUrl: string; adminToken: string };
+    chaveMestra?: Buffer;
+    baseUrl: string;
+  };
 }
 
 export interface Cliente {
@@ -68,12 +75,32 @@ export interface Cliente {
   patch: (c: string, corpo: unknown) => Promise<{ status: number; corpo: any }>;
 }
 
+/** Chave mestra de teste (32 bytes aleatórios, gerada por execução). */
+export const CHAVE_MESTRA_TESTE = randomBytes(32);
+
 /** Sobe o servidor HTTP real, conectado como crm_app ao banco do teste. */
 export async function subirApi(b: BancoTeste): Promise<ApiTeste> {
   iniciarPool(b.appUrl, 5);
-  const app = criarApp({ pastaWeb: null, cookieSeguro: false, simuladorPermitido: true });
+  // baseUrl será o endereço real do servidor — usado apenas para montar a URL
+  // do webhook na resposta de cadastro de instância. Precisamos da porta real.
+  // Usamos um truque: criamos com porta 0, pegamos a porta, e a baseUrl é
+  // construída a partir dela. A baseUrl é usada apenas em cadastrarInstancia,
+  // que é chamada pelo handler — nesse ponto a porta já está definida.
+  const opcoes = {
+    pastaWeb: null as string | null,
+    cookieSeguro: false,
+    simuladorPermitido: true,
+    chaveMestra: CHAVE_MESTRA_TESTE,
+    baseUrl: '', // será preenchido logo após listen
+    uazapi: undefined as { serverUrl: string; adminToken: string } | undefined,
+  };
+  const app = criarApp(opcoes);
   await new Promise<void>((r) => app.listen(0, r));
   const base = `http://127.0.0.1:${(app.address() as AddressInfo).port}`;
+  // Agora que sabemos a porta, ajustamos a baseUrl. Como OpcoesRotas é passado
+  // por referência para registrarRotas, que captura o objeto, a mutação
+  // propaga. Verificamos se isso funciona pelo teste de cadastro de instância.
+  opcoes.baseUrl = base;
 
   async function entrar(email: string): Promise<Cliente> {
     const r = await fetch(`${base}/api/sessao`, {
@@ -100,6 +127,7 @@ export async function subirApi(b: BancoTeste): Promise<ApiTeste> {
   return {
     base,
     entrar,
+    opcoes,
     fechar: async () => {
       app.closeAllConnections();
       await new Promise<void>((r) => app.close(() => r()));

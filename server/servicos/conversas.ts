@@ -9,6 +9,7 @@ export type Aba = 'nao_respondidas' | 'minhas' | 'todas';
 const SELECT_CONVERSA = `
   SELECT cv.*, ct.nome AS contato_nome, ct.telefone_e164 AS contato_telefone,
          u.nome AS responsavel_nome, i.nome AS canal_nome, i.provedor AS canal_provedor,
+         (i.provedor = 'uazapi' AND i.estado = 'ativa' AND i.status_conexao = 'conectado') AS canal_conectado,
          ult.texto AS previa, ult.simulada AS previa_simulada
     FROM conversa cv
     JOIN contato ct ON ct.id = cv.contato_id
@@ -35,6 +36,7 @@ function paraResumo(r: Record<string, unknown>): ConversaResumoDTO {
     previaSimulada: r['previa_simulada'] === true,
     canalNome: String(r['canal_nome']),
     canalSimulado: r['canal_provedor'] === 'simulador',
+    canalConectado: r['canal_conectado'] === true,
   };
 }
 
@@ -126,34 +128,67 @@ export async function atualizarConversa(
   return obterConversa(c, id);
 }
 
+export interface ResultadoRegistro {
+  mensagem: MensagemDTO;
+  /** Verdadeiro quando entrou na outbox de envio real (o worker precisa ser cutucado). */
+  enfileirada: boolean;
+}
+
 /**
  * Registra uma mensagem feita pela interface.
  *
- * Nesta versão NÃO existe envio real: o registro é sempre nota interna ou
- * resposta SIMULADA. O banco reforça isso com o CHECK
- * interface_sem_envio_real — nenhum caminho consegue gravar uma mensagem da
- * interface que se passe por enviada pelo WhatsApp.
+ * Três desfechos, decididos pelo canal da conversa — nunca por um campo que o
+ * cliente mande:
+ *   - nota interna        → fica só no CRM (nota_interna=true, não envia nada).
+ *   - canal real conectado→ ENVIO REAL: grava na outbox (envio_estado='pendente',
+ *                            simulada=false) e o worker despacha pela Uazapi.
+ *   - caso contrário       → resposta SIMULADA (simulada=true), como antes.
+ *
+ * A honestidade é garantida no banco (CHECKs da migração 0003): uma saída não
+ * simulada da interface só existe se de fato entrou no pipeline de envio real.
  */
 export async function registrarMensagem(
   c: Cliente,
   conversaId: string,
   d: { texto: string; notaInterna: boolean },
   autorId: string,
-): Promise<MensagemDTO> {
-  const cv = await c.query<{ contato_id: string }>('SELECT contato_id FROM conversa WHERE id = $1 FOR UPDATE', [conversaId]);
+  opcoes: { envioRealHabilitado: boolean } = { envioRealHabilitado: false },
+): Promise<ResultadoRegistro> {
+  const cv = await c.query<{
+    contato_id: string; provedor: string; estado: string; status_conexao: string | null;
+  }>(
+    `SELECT cv.contato_id, i.provedor, i.estado, i.status_conexao
+       FROM conversa cv
+       JOIN instancia_whatsapp i ON i.id = cv.instancia_id
+      WHERE cv.id = $1 FOR UPDATE OF cv`,
+    [conversaId],
+  );
   if (!cv.rows[0]) throw naoEncontrado('Conversa não encontrada.');
+  const info = cv.rows[0];
+
+  const canalConectado =
+    info.provedor === 'uazapi' && info.estado === 'ativa' && info.status_conexao === 'conectado';
+  const envioReal = !d.notaInterna && opcoes.envioRealHabilitado && canalConectado;
+  const simulada = !d.notaInterna && !envioReal;
 
   const op = await c.query<{ id: string }>(
     `SELECT id FROM oportunidade WHERE contato_id = $1 AND status_comercial = 'em_aberto'
       ORDER BY criada_em DESC LIMIT 1`,
-    [cv.rows[0].contato_id],
+    [info.contato_id],
   );
+
+  // envio_estado/status/proxima só vão para o INSERT quando é envio real.
+  const envioEstado = envioReal ? 'pendente' : null;
+  const status = envioReal ? 'Queued' : null;
+  const envioProxima = envioReal ? new Date() : null;
+
   const r = await c.query(
     `INSERT INTO mensagem (empresa_id, conversa_id, oportunidade_id, provedor_id, direcao, tipo, texto,
-                           origem, simulada, nota_interna, autor_id)
-     VALUES (tenant_atual(), $1, $2, $3, 'saida', 'Conversation', $4, 'interface', $5, $6, $7)
+                           origem, simulada, nota_interna, autor_id, status, envio_estado, envio_proxima_em)
+     VALUES (tenant_atual(), $1, $2, $3, 'saida', 'Conversation', $4, 'interface', $5, $6, $7, $8, $9, $10)
      RETURNING *, (SELECT nome FROM usuario WHERE id = $7) AS autor_nome`,
-    [conversaId, op.rows[0]?.id ?? null, `local:${randomUUID()}`, d.texto, !d.notaInterna, d.notaInterna, autorId],
+    [conversaId, op.rows[0]?.id ?? null, `local:${randomUUID()}`, d.texto,
+     simulada, d.notaInterna, autorId, status, envioEstado, envioProxima],
   );
 
   // Nota interna não conta como resposta ao lead: a conversa continua
@@ -167,7 +202,7 @@ export async function registrarMensagem(
       await c.query('UPDATE oportunidade SET ultima_interacao_em = now() WHERE id = $1', [op.rows[0].id]);
     }
   }
-  return paraMensagem(r.rows[0]!);
+  return { mensagem: paraMensagem(r.rows[0]!), enfileirada: envioReal };
 }
 
 export async function obterInstanciaSimulador(c: Cliente): Promise<string> {

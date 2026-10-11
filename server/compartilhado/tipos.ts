@@ -17,11 +17,27 @@ export interface UsuarioDTO {
   papel: Papel;
 }
 
+/** Flags derivadas do papel — o frontend usa diretamente sem replicar lógica. */
+export interface PermissoesDTO {
+  /** Pode gerenciar WhatsApp, instâncias, configurações. */
+  gerenciarConfig: boolean;
+  /** Pode editar contatos. */
+  editarContatos: boolean;
+  /** Pode editar qualquer oportunidade (não só as próprias). */
+  editarTodasOportunidades: boolean;
+  /** Pode alterar valores financeiros e status comercial. */
+  editarFinanceiro: boolean;
+  /** Pode atribuir conversas a qualquer pessoa. */
+  atribuirConversas: boolean;
+}
+
 export interface SessaoDTO {
   usuario: UsuarioDTO;
   empresa: { id: string; nome: string; modoDemo: boolean; timezone: string };
   /** Só verdadeiro fora de produção E em empresa marcada como demonstração. */
   simuladorDisponivel: boolean;
+  /** Permissões derivadas do papel, prontas para uso no frontend. */
+  permissoes: PermissoesDTO;
 }
 
 export interface EtapaDTO {
@@ -117,6 +133,8 @@ export interface ConversaResumoDTO {
   previaSimulada: boolean;
   canalNome: string;
   canalSimulado: boolean;
+  /** Canal WhatsApp real e conectado: respostas saem de verdade pelo WhatsApp. */
+  canalConectado: boolean;
 }
 
 export interface ConversaDetalheDTO extends ConversaResumoDTO {

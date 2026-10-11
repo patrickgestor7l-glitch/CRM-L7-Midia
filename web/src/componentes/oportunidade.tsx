@@ -169,6 +169,8 @@ export function Historico({ eventos }: { eventos: OportunidadeDetalheDTO['histor
 
 /** Detalhe completo da oportunidade, aberto por cima de qualquer tela. */
 export function GavetaOportunidade({ id, fechar, aoMudar }: { id: string; fechar: () => void; aoMudar?: (op: OportunidadeDTO) => void }) {
+  const { sessao } = useApoio();
+  const perm = sessao.permissoes;
   const carga = useCarga(() => api.get<OportunidadeDetalheDTO>(`/api/oportunidades/${id}`), [id]);
   const { salvar, estado } = useSalvarOportunidade((op) => {
     carga.definir(() => op);
@@ -177,6 +179,10 @@ export function GavetaOportunidade({ id, fechar, aoMudar }: { id: string; fechar
   const op = carga.dados;
   const [titulo, setTitulo] = useState('');
   useEffect(() => { if (op) setTitulo(op.titulo); }, [op?.id, op?.titulo]);
+
+  // Atendente só edita oportunidades atribuídas a ele
+  const ehDono = op?.responsavelId === sessao.usuario.id;
+  const podeEditar = perm.editarTodasOportunidades || ehDono;
 
   return (
     <Gaveta
@@ -192,29 +198,40 @@ export function GavetaOportunidade({ id, fechar, aoMudar }: { id: string; fechar
             <div className="secao-titulo"><h3>Oportunidade</h3><EstadoSalvar estado={estado} /></div>
             <TrilhoEtapas etapaId={op.etapaId} />
             <Campo id="op-titulo" rotulo="Título">
-              <input id="op-titulo" className="entrada" value={titulo} onChange={(e) => setTitulo(e.target.value)}
+              <input id="op-titulo" className="entrada" value={titulo} disabled={!podeEditar}
+                onChange={(e) => setTitulo(e.target.value)}
                 onBlur={() => titulo.trim() && titulo !== op.titulo && void salvar(op.id, { titulo })} />
             </Campo>
             <div className="grade-2">
               <Campo id="op-etapa" rotulo="Etapa do funil">
-                <SeletorEtapa id="op-etapa" valor={op.etapaId} aoMudar={(v) => void salvar(op.id, { etapaId: v })} />
+                <SeletorEtapa id="op-etapa" valor={op.etapaId} desabilitado={!podeEditar}
+                  aoMudar={(v) => void salvar(op.id, { etapaId: v })} />
               </Campo>
               <Campo id="op-resp" rotulo="Responsável">
                 <SeletorResponsavel id="op-resp" valor={op.responsavelId} aoMudar={(v) => void salvar(op.id, { responsavelId: v })} />
               </Campo>
             </div>
-            <div className="grade-2">
-              <CampoDinheiro id="op-est" rotulo="Valor estimado" valor={op.valorEstimadoCents}
-                aoSair={(v) => v !== op.valorEstimadoCents && void salvar(op.id, { valorEstimadoCents: v })} />
-              <CampoDinheiro id="op-prop" rotulo="Valor da proposta" valor={op.valorPropostaCents}
-                aoSair={(v) => v !== op.valorPropostaCents && void salvar(op.id, { valorPropostaCents: v })} />
-            </div>
-            <Campo id="op-prev" rotulo="Previsão de fechamento">
-              <input id="op-prev" type="date" className="entrada" value={op.dataPrevistaFechamento ?? ''}
-                onChange={(e) => void salvar(op.id, { dataPrevistaFechamento: e.target.value || null })} />
-            </Campo>
+            {perm.editarFinanceiro && (
+              <>
+                <div className="grade-2">
+                  <CampoDinheiro id="op-est" rotulo="Valor estimado" valor={op.valorEstimadoCents}
+                    aoSair={(v) => v !== op.valorEstimadoCents && void salvar(op.id, { valorEstimadoCents: v })} />
+                  <CampoDinheiro id="op-prop" rotulo="Valor da proposta" valor={op.valorPropostaCents}
+                    aoSair={(v) => v !== op.valorPropostaCents && void salvar(op.id, { valorPropostaCents: v })} />
+                </div>
+                <Campo id="op-prev" rotulo="Previsão de fechamento">
+                  <input id="op-prev" type="date" className="entrada" value={op.dataPrevistaFechamento ?? ''}
+                    onChange={(e) => void salvar(op.id, { dataPrevistaFechamento: e.target.value || null })} />
+                </Campo>
+              </>
+            )}
           </div>
-          <Resultado op={op} salvar={(p) => salvar(op.id, p)} />
+          {perm.editarFinanceiro && <Resultado op={op} salvar={(p) => salvar(op.id, p)} />}
+          {!perm.editarFinanceiro && op.statusComercial !== 'em_aberto' && (
+            <div className="secao">
+              <div className="secao-titulo"><h3>Resultado</h3><SeloStatus status={op.statusComercial} /></div>
+            </div>
+          )}
           <div className="secao">
             <div className="linha-acoes">
               {op.conversaId && <button className="btn btn-pequeno" onClick={() => navegar(`/caixa?c=${op.conversaId}`)}>Abrir conversa</button>}

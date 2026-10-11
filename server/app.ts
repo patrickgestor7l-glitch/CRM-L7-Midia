@@ -13,6 +13,7 @@ import { COOKIE_SESSAO, validarSessao } from './auth/sessao.ts';
 import { registrarRotas, type OpcoesRotas } from './rotas.ts';
 import { autenticarWebhook, RateLimiter, type Instancia } from './integracao/uazapi/webhook-auth.ts';
 import { ingerirEvento } from './servicos/ingestao.ts';
+import { atualizarStatusConexao } from './servicos/instancias.ts';
 import { log } from './lib/logger.ts';
 
 export interface OpcoesApp extends OpcoesRotas {
@@ -114,6 +115,21 @@ export function criarApp(o: OpcoesApp) {
     const payload = auth.payload;
     const inst = auth.instancia;
     setImmediate(() => {
+      const eventType = typeof payload['EventType'] === 'string' ? payload['EventType'] : null;
+
+      // Evento de conexão: atualiza status_conexao no banco (não passa por ingestão de mensagens).
+      if (eventType === 'connection') {
+        const instance = payload['instance'] as Record<string, unknown> | undefined;
+        const statusUazapi = typeof instance?.['status'] === 'string' ? instance['status'] : null;
+        if (statusUazapi) {
+          const ownerField = typeof payload['owner'] === 'string' ? payload['owner'] : null;
+          comTenant({ empresaId: inst.empresaId, usuarioId: null }, (c) =>
+            atualizarStatusConexao(c, inst.id, statusUazapi, null, ownerField),
+          ).catch((e) => log.error('falha ao atualizar status conexão', { correlationId, erro: (e as Error).message }));
+        }
+        return;
+      }
+
       comTenant({ empresaId: inst.empresaId, usuarioId: null }, (c) =>
         ingerirEvento(c, payload, { instanciaId: inst.id, origem: 'webhook', correlationId }),
       ).catch((e) => log.error('falha ao processar webhook', { correlationId, erro: (e as Error).message }));

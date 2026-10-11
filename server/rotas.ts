@@ -5,7 +5,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import type { SessaoDTO } from './compartilhado/tipos.ts';
+import type { Papel, PermissoesDTO, SessaoDTO } from './compartilhado/tipos.ts';
 import { comTenant, type ContextoTenant } from './db/conexao.ts';
 import { ErroHttp, Roteador, type Ctx } from './http/roteador.ts';
 import { autenticar, cookieExpirado, cookieSessao, encerrarSessao } from './auth/sessao.ts';
@@ -18,12 +18,24 @@ import {
 } from './servicos/conversas.ts';
 import { atualizarOportunidade, criarOportunidade, kanban, obterOportunidade, obterOportunidadeSimples } from './servicos/oportunidades.ts';
 import { ingerirEvento } from './servicos/ingestao.ts';
+import { cutucarEnvio } from './servicos/envio.ts';
 import { exigirTelefone } from './servicos/contatos.ts';
+import {
+  cadastrarInstancia, conectarWhatsApp, desconectarWhatsApp, listarInstancias,
+  reconectarWhatsApp, removerInstancia, statusWhatsApp,
+} from './servicos/instancias.ts';
+import type { ConfigUazapi } from './servicos/uazapi-client.ts';
 
 export interface OpcoesRotas {
   cookieSeguro: boolean;
   /** Falso em produção: o simulador não existe fora do desenvolvimento. */
   simuladorPermitido: boolean;
+  /** URL base do CRM para montar a URL do webhook (ex: https://abc.ngrok.io). */
+  baseUrl?: string;
+  /** Chave mestra para cifrar tokens de instância (DEC-20). Opcional se não cadastrar instâncias reais. */
+  chaveMestra?: Buffer;
+  /** Configuração da Uazapi (serverUrl + adminToken). Opcional se não usar self-service. */
+  uazapi?: ConfigUazapi;
 }
 
 const uuid = z.string().uuid();
@@ -41,6 +53,34 @@ function id(c: Ctx, nome = 'id'): string {
   const v = c.params[nome];
   if (!v || !uuid.safeParse(v).success) throw new ErroHttp(404, 'nao_encontrado', 'Registro não encontrado.');
   return v;
+}
+
+/**
+ * Consulta o papel do usuário e lança 403 se não for admin ou supervisor.
+ * Retorna o papel para uso condicional (ex: atendente pode ler, não pode escrever certos campos).
+ */
+async function obterPapel(ctx: ContextoTenant): Promise<Papel> {
+  return comTenant(ctx, async (db) => {
+    const u = await db.query<{ papel: Papel }>('SELECT papel FROM usuario WHERE id = $1', [ctx.usuarioId]);
+    return u.rows[0]?.papel ?? 'atendente';
+  });
+}
+
+function exigirAdmin(papel: Papel, acao: string): void {
+  if (papel === 'atendente') {
+    throw new ErroHttp(403, 'sem_permissao', `Apenas administradores podem ${acao}.`);
+  }
+}
+
+function derivarPermissoes(papel: Papel): PermissoesDTO {
+  const ehAdmin = papel !== 'atendente'; // admin e supervisor têm os mesmos poderes
+  return {
+    gerenciarConfig: ehAdmin,
+    editarContatos: ehAdmin,
+    editarTodasOportunidades: ehAdmin,
+    editarFinanceiro: ehAdmin,
+    atribuirConversas: ehAdmin,
+  };
 }
 
 export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
@@ -68,13 +108,17 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
     const ctx = ctxDe(c);
     return {
       corpo: await comTenant(ctx, async (db) => {
-        const u = await db.query('SELECT id, nome, email, papel FROM usuario WHERE id = $1', [ctx.usuarioId]);
+        const u = await db.query<{ id: string; nome: string; email: string; papel: Papel }>(
+          'SELECT id, nome, email, papel FROM usuario WHERE id = $1', [ctx.usuarioId],
+        );
         const e = await db.query('SELECT id, nome, modo_demo, timezone FROM empresa WHERE id = $1', [ctx.empresaId]);
         const emp = e.rows[0]!;
+        const usr = u.rows[0]!;
         const s: SessaoDTO = {
-          usuario: u.rows[0]!,
+          usuario: usr,
           empresa: { id: emp.id, nome: emp.nome, modoDemo: emp.modo_demo, timezone: emp.timezone },
           simuladorDisponivel: o.simuladorPermitido && emp.modo_demo === true,
+          permissoes: derivarPermissoes(usr.papel),
         };
         return s;
       }),
@@ -98,14 +142,28 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
   r.get('/api/conversas/:id', async (c) => ({ corpo: await comTenant(ctxDe(c), (db) => obterConversa(db, id(c))) }));
 
   r.patch('/api/conversas/:id', async (c) => {
+    const ctx = ctxDe(c);
     const d = z.object({ responsavelId: uuid.nullable().optional(), status: z.enum(['aberta', 'fechada']).optional() }).strict().parse(c.corpo);
-    return { corpo: await comTenant(ctxDe(c), (db) => atualizarConversa(db, id(c), d)) };
+
+    // Atendente só pode atribuir conversa para si próprio
+    if (d.responsavelId !== undefined) {
+      const papel = await obterPapel(ctx);
+      if (papel === 'atendente' && d.responsavelId !== null && d.responsavelId !== ctx.usuarioId) {
+        throw new ErroHttp(403, 'sem_permissao', 'Atendentes só podem assumir conversas para si.');
+      }
+    }
+
+    return { corpo: await comTenant(ctx, (db) => atualizarConversa(db, id(c), d)) };
   });
 
   r.post('/api/conversas/:id/mensagens', async (c) => {
     const ctx = ctxDe(c);
     const d = z.object({ texto: z.string().trim().min(1, 'Escreva a mensagem.').max(4000), notaInterna: z.boolean() }).strict().parse(c.corpo);
-    return { status: 201, corpo: await comTenant(ctx, (db) => registrarMensagem(db, id(c), d, ctx.usuarioId!)) };
+    const envioRealHabilitado = Boolean(o.uazapi && o.chaveMestra);
+    const resultado = await comTenant(ctx, (db) => registrarMensagem(db, id(c), d, ctx.usuarioId!, { envioRealHabilitado }));
+    // Fora da transação: a linha pendente já está commitada quando o worker a busca.
+    if (resultado.enfileirada) cutucarEnvio();
+    return { status: 201, corpo: resultado.mensagem };
   });
 
   // ───────────────────────── Contatos ─────────────────────────
@@ -128,8 +186,10 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
   r.get('/api/contatos/:id', async (c) => ({ corpo: await comTenant(ctxDe(c), (db) => obterContato(db, id(c))) }));
 
   r.patch('/api/contatos/:id', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'editar contatos');
     const d = z.object({ ...camposContato, telefone: z.string().min(1).max(40).optional() }).strict().parse(c.corpo);
-    return { corpo: await comTenant(ctxDe(c), (db) => atualizarContato(db, id(c), d)) };
+    return { corpo: await comTenant(ctx, (db) => atualizarContato(db, id(c), d)) };
   });
 
   r.post('/api/contatos/:id/conversa', async (c) => ({
@@ -158,6 +218,8 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
   r.get('/api/oportunidades/:id', async (c) => ({ corpo: await comTenant(ctxDe(c), (db) => obterOportunidade(db, id(c))) }));
 
   r.patch('/api/oportunidades/:id', async (c) => {
+    const ctx = ctxDe(c);
+    const papel = await obterPapel(ctx);
     const d = z.object({
       titulo: z.string().trim().min(1).max(200).optional(),
       etapaId: uuid.optional(),
@@ -171,7 +233,27 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
       dataPrevistaFechamento: data.optional(),
       dataVenda: data.optional(),
     }).strict().parse(c.corpo);
-    return { corpo: await comTenant(ctxDe(c), (db) => atualizarOportunidade(db, id(c), d)) };
+
+    if (papel === 'atendente') {
+      // Atendente não pode alterar valores financeiros nem status comercial
+      const camposRestritos = ['statusComercial', 'valorEstimadoCents', 'valorPropostaCents',
+        'valorFechadoCents', 'valorRecebidoCents', 'dataPrevistaFechamento', 'dataVenda', 'motivoPerdaId'] as const;
+      for (const campo of camposRestritos) {
+        if (d[campo] !== undefined) {
+          throw new ErroHttp(403, 'sem_permissao', 'Atendentes não podem alterar valores financeiros ou status comercial.');
+        }
+      }
+      // Atendente só edita oportunidades atribuídas a ele
+      const dono = await comTenant(ctx, async (db) => {
+        const r = await db.query<{ responsavel_id: string | null }>('SELECT responsavel_id FROM oportunidade WHERE id = $1', [id(c)]);
+        return r.rows[0]?.responsavel_id;
+      });
+      if (dono !== ctx.usuarioId) {
+        throw new ErroHttp(403, 'sem_permissao', 'Atendentes só podem editar suas próprias oportunidades.');
+      }
+    }
+
+    return { corpo: await comTenant(ctx, (db) => atualizarOportunidade(db, id(c), d)) };
   });
 
   // ───────────────────────── Lead de teste ─────────────────────────
@@ -200,6 +282,94 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
         });
         return { contato, conversaId, oportunidade: op };
       }),
+    };
+  });
+
+  // ───────────────────────── Instâncias WhatsApp ─────────────────────────
+
+  r.get('/api/instancias', async (c) => ({
+    corpo: await comTenant(ctxDe(c), listarInstancias),
+  }));
+
+  r.post('/api/instancias', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'cadastrar instâncias');
+    if (!o.chaveMestra) throw new ErroHttp(500, 'configuracao_ausente', 'MASTER_KEY_BASE64 não configurada no servidor.');
+    const baseUrl = o.baseUrl;
+    if (!baseUrl) throw new ErroHttp(500, 'configuracao_ausente', 'BASE_URL não configurada no servidor.');
+
+    const d = z.object({
+      nome: z.string().trim().min(1, 'Informe o nome da instância.').max(200),
+      provedorInstanciaId: z.string().trim().min(1, 'Informe o ID da instância na Uazapi.').max(200),
+      token: z.string().min(1, 'Informe o token da instância.').max(500),
+      numero: z.string().max(40).nullable().optional(),
+    }).strict().parse(c.corpo);
+    return {
+      status: 201,
+      corpo: await comTenant(ctx, (db) => cadastrarInstancia(db, d, baseUrl, o.chaveMestra!)),
+    };
+  });
+
+  r.post('/api/instancias/:id/desativar', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'desativar instâncias');
+    return {
+      corpo: await comTenant(ctx, (db) => removerInstancia(db, id(c))),
+      status: 204,
+    };
+  });
+
+  // ───────────────────────── WhatsApp Self-Service ─────────────────────────
+
+  /** Helper para exigir configurações da Uazapi e chave mestra. */
+  function exigirUazapi(): { cfg: ConfigUazapi; chaveMestra: Buffer; baseUrl: string } {
+    if (!o.uazapi) throw new ErroHttp(500, 'configuracao_ausente', 'UAZAPI_SERVER_URL não configurada no servidor.');
+    if (!o.chaveMestra) throw new ErroHttp(500, 'configuracao_ausente', 'MASTER_KEY_BASE64 não configurada no servidor.');
+    if (!o.baseUrl) throw new ErroHttp(500, 'configuracao_ausente', 'BASE_URL não configurada no servidor.');
+    return { cfg: o.uazapi, chaveMestra: o.chaveMestra, baseUrl: o.baseUrl };
+  }
+
+  r.post('/api/whatsapp/conectar', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'conectar o WhatsApp');
+    const { cfg, chaveMestra, baseUrl } = exigirUazapi();
+
+    const d = z.object({
+      nome: z.string().trim().min(1, 'Informe o nome da instância.').max(200),
+    }).strict().parse(c.corpo);
+
+    return {
+      status: 201,
+      corpo: await comTenant(ctx, (db) => conectarWhatsApp(db, d, cfg, baseUrl, chaveMestra)),
+    };
+  });
+
+  r.get('/api/whatsapp/status', async (c) => {
+    const ctx = ctxDe(c);
+    const cfg = o.uazapi ?? null;
+    return {
+      corpo: await comTenant(ctx, (db) => statusWhatsApp(db, cfg, o.chaveMestra)),
+    };
+  });
+
+  r.post('/api/whatsapp/reconectar', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'reconectar o WhatsApp');
+    const { cfg, chaveMestra } = exigirUazapi();
+
+    return {
+      corpo: await comTenant(ctx, (db) => reconectarWhatsApp(db, cfg, chaveMestra)),
+    };
+  });
+
+  r.post('/api/whatsapp/desconectar', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'desconectar o WhatsApp');
+    const { cfg, chaveMestra } = exigirUazapi();
+
+    return {
+      status: 204,
+      corpo: await comTenant(ctx, (db) => desconectarWhatsApp(db, cfg, chaveMestra)),
     };
   });
 

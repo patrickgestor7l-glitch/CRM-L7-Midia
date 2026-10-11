@@ -8,8 +8,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { comTenant } from '../../server/db/conexao.ts';
 import { ingerirEvento } from '../../server/servicos/ingestao.ts';
-import { hashSegredo } from '../../server/lib/crypto.ts';
-import { criarBancoTeste, subirApi, type ApiTeste, type BancoTeste, type Cliente } from './ambiente.ts';
+import { decifrarCredencial, hashSegredo } from '../../server/lib/crypto.ts';
+import { criarBancoTeste, subirApi, CHAVE_MESTRA_TESTE, type ApiTeste, type BancoTeste, type Cliente } from './ambiente.ts';
 
 let b: BancoTeste;
 let api: ApiTeste;
@@ -200,12 +200,14 @@ describe('lead, simulador e caixa de entrada', () => {
     assert.equal(cv.corpo.aguardandoResposta, true, 'continua aguardando resposta');
   });
 
-  test('o banco IMPEDE gravar mensagem da interface que se passe por envio real', async () => {
+  test('o banco IMPEDE gravar mensagem da interface que se passe por envio real sem passar pela outbox', async () => {
+    // Saída 'interface' não-simulada e não-nota só é válida se entrou no pipeline
+    // de envio real (envio_estado preenchido). Sem ele, o banco recusa.
     await assert.rejects(
       comTenant({ empresaId: b.ids.aurora, usuarioId: null }, (c) => c.query(
         `INSERT INTO mensagem (empresa_id, conversa_id, provedor_id, direcao, texto, origem, simulada, nota_interna)
          VALUES (tenant_atual(), $1, 'falso:1', 'saida', 'enviei de verdade', 'interface', false, false)`, [conversaId])),
-      (e: any) => e.code === '23514' && e.constraint === 'interface_sem_envio_real',
+      (e: any) => e.code === '23514' && e.constraint === 'interface_real_tem_envio',
     );
   });
 
@@ -399,5 +401,133 @@ describe('receptor de webhook sobre o banco', () => {
     await esperar();
     const s = await b.admin.query(`SELECT status FROM mensagem WHERE provedor_id = 'wh-1'`);
     assert.equal(s.rows[0].status, 'Read');
+  });
+});
+
+describe('cadastro de instâncias via API', () => {
+  test('apenas admin pode cadastrar instância', async () => {
+    // bruno é vendedor na Aurora
+    const bruno = await api.entrar('bruno@aurora.demo');
+    const r = await bruno.post('/api/instancias', {
+      nome: 'Minha instância', provedorInstanciaId: 'inst-001', token: 'tok-secreto',
+    });
+    assert.equal(r.status, 403);
+    assert.equal(r.corpo.erro, 'sem_permissao');
+  });
+
+  let instanciaId: string;
+  let webhookSegredo: string;
+  const TOKEN_REAL = 'meu-token-secreto-uazapi-2026';
+
+  test('admin cadastra instância real — recebe URL do webhook e segredo (UMA VEZ)', async () => {
+    const r = await aurora.post('/api/instancias', {
+      nome: 'WhatsApp Principal', provedorInstanciaId: 'inst-prod-001', token: TOKEN_REAL, numero: '+5511999990000',
+    });
+    assert.equal(r.status, 201);
+    assert.ok(r.corpo.id);
+    assert.equal(r.corpo.nome, 'WhatsApp Principal');
+    assert.equal(r.corpo.provedor, 'uazapi');
+    assert.equal(r.corpo.estado, 'ativa');
+    assert.ok(r.corpo.webhookUrl, 'deve retornar a URL do webhook');
+    assert.ok(r.corpo.webhookSegredo, 'deve retornar o segredo em texto (exibição única)');
+    assert.ok(r.corpo.webhookUrl.includes(r.corpo.id), 'URL contém o id da instância');
+    assert.ok(r.corpo.webhookUrl.includes(r.corpo.webhookSegredo), 'URL contém o segredo');
+    instanciaId = r.corpo.id;
+    webhookSegredo = r.corpo.webhookSegredo;
+  });
+
+  test('token fica cifrado no banco, não em texto', async () => {
+    const row = await b.admin.query<{ token_hash: string; token_cifrado: string; webhook_segredo_hash: string }>(
+      'SELECT token_hash, token_cifrado, webhook_segredo_hash FROM instancia_whatsapp WHERE id = $1', [instanciaId],
+    );
+    const inst = row.rows[0]!;
+    // hash do token é sha256, não o token em si
+    assert.equal(inst.token_hash, hashSegredo(TOKEN_REAL));
+    assert.notEqual(inst.token_hash, TOKEN_REAL);
+    // token cifrado decifra de volta ao original
+    assert.equal(decifrarCredencial(inst.token_cifrado, CHAVE_MESTRA_TESTE), TOKEN_REAL);
+    // segredo do webhook é gravado como hash
+    assert.equal(inst.webhook_segredo_hash, hashSegredo(webhookSegredo));
+  });
+
+  test('listagem NÃO expõe token nem segredo', async () => {
+    const r = await aurora.get('/api/instancias');
+    assert.equal(r.status, 200);
+    const inst = r.corpo.find((i: any) => i.id === instanciaId);
+    assert.ok(inst);
+    assert.equal(inst.nome, 'WhatsApp Principal');
+    assert.equal(inst.numero, '+5511999990000');
+    // Nenhum segredo na listagem
+    assert.equal(inst.webhookUrl, undefined);
+    assert.equal(inst.webhookSegredo, undefined);
+    assert.equal(inst.tokenHash, undefined);
+    assert.equal(inst.tokenCifrado, undefined);
+  });
+
+  test('fluxo completo: cadastro → webhook real → mensagem aparece na conversa certa', async () => {
+    const payload = JSON.parse(readFileSync('test/fixtures/messages-texto-recebida.json', 'utf8'));
+    payload.token = TOKEN_REAL; // camada 4: token do corpo deve bater com o hash no banco
+    payload.message.id = 'real-001';
+    payload.message.messageid = 'REAL_001';
+    payload.message.chatid = '5511999990000@s.whatsapp.net';
+    payload.message.sender = '5511888887777@s.whatsapp.net';
+    payload.message.senderName = 'Cliente Real';
+    payload.message.text = 'Olá, vi o anúncio e quero agendar';
+
+    const r = await fetch(`${api.base}/webhooks/whatsapp/${instanciaId}/${webhookSegredo}`, {
+      method: 'POST', body: JSON.stringify(payload),
+    });
+    assert.equal(r.status, 200);
+    await new Promise((r) => setTimeout(r, 300));
+
+    // Mensagem gravada com origem webhook e simulada=false
+    const m = await b.admin.query(
+      `SELECT empresa_id, origem, simulada, texto FROM mensagem WHERE provedor_id = 'real-001'`,
+    );
+    assert.equal(m.rows.length, 1);
+    assert.equal(m.rows[0].empresa_id, b.ids.aurora);
+    assert.equal(m.rows[0].origem, 'webhook');
+    assert.equal(m.rows[0].simulada, false);
+    assert.equal(m.rows[0].texto, 'Olá, vi o anúncio e quero agendar');
+  });
+
+  test('idempotência: mesmo evento duas vezes não duplica mensagem', async () => {
+    const payload = JSON.parse(readFileSync('test/fixtures/messages-texto-recebida.json', 'utf8'));
+    payload.token = TOKEN_REAL;
+    payload.message.id = 'real-001';
+    payload.message.messageid = 'REAL_001';
+    payload.message.chatid = '5511999990000@s.whatsapp.net';
+    payload.message.sender = '5511888887777@s.whatsapp.net';
+    payload.message.text = 'Olá, vi o anúncio e quero agendar';
+
+    await fetch(`${api.base}/webhooks/whatsapp/${instanciaId}/${webhookSegredo}`, {
+      method: 'POST', body: JSON.stringify(payload),
+    });
+    await new Promise((r) => setTimeout(r, 200));
+
+    const n = await b.admin.query(
+      `SELECT count(*)::int AS n FROM mensagem WHERE provedor_id = 'real-001'`,
+    );
+    assert.equal(n.rows[0].n, 1);
+  });
+
+  test('isolamento: Horizonte não vê instâncias da Aurora', async () => {
+    const r = await horizonte.get('/api/instancias');
+    assert.equal(r.status, 200);
+    assert.ok(!r.corpo.some((i: any) => i.id === instanciaId));
+  });
+
+  test('desativar instância com conversas: muda estado para desativada', async () => {
+    const r = await aurora.post(`/api/instancias/${instanciaId}/desativar`);
+    assert.equal(r.status, 204);
+    const row = await b.admin.query('SELECT estado FROM instancia_whatsapp WHERE id = $1', [instanciaId]);
+    assert.equal(row.rows[0].estado, 'desativada');
+  });
+
+  test('instância sem nome cadastrado: 400', async () => {
+    const r = await aurora.post('/api/instancias', {
+      nome: '', provedorInstanciaId: 'inst-002', token: 'tok',
+    });
+    assert.equal(r.status, 400);
   });
 });

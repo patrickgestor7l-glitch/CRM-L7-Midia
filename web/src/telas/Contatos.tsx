@@ -66,7 +66,8 @@ export function Contatos() {
 
 export function ContatoDetalhe({ id }: { id: string }) {
   const avisar = useAviso();
-  const { sinalizarMudanca } = useApoio();
+  const { sinalizarMudanca, sessao } = useApoio();
+  const perm = sessao.permissoes;
   const carga = useCarga(() => api.get<ContatoDetalheDTO>(`/api/contatos/${id}`), [id]);
   const [form, setForm] = useState({ nome: '', telefone: '', email: '', observacoes: '' });
   const [erros, setErros] = useState<Record<string, string>>({});
@@ -128,24 +129,30 @@ export function ContatoDetalhe({ id }: { id: string }) {
             <header><h2>Dados do contato</h2></header>
             <form className="corpo" onSubmit={salvar} noValidate>
               <Campo id="cd-nome" rotulo="Nome" erro={erros['nome']}>
-                <input id="cd-nome" className="entrada" value={form.nome} onChange={(e) => setForm({ ...form, nome: e.target.value })} />
+                <input id="cd-nome" className="entrada" value={form.nome} disabled={!perm.editarContatos}
+                  onChange={(e) => setForm({ ...form, nome: e.target.value })} />
               </Campo>
               <div className="grade-2">
                 <Campo id="cd-tel" rotulo="Telefone" erro={erros['telefone']}>
-                  <input id="cd-tel" className="entrada num" inputMode="tel" value={form.telefone} aria-invalid={erros['telefone'] ? true : undefined}
+                  <input id="cd-tel" className="entrada num" inputMode="tel" value={form.telefone} disabled={!perm.editarContatos}
+                    aria-invalid={erros['telefone'] ? true : undefined}
                     onChange={(e) => setForm({ ...form, telefone: e.target.value })} />
                 </Campo>
                 <Campo id="cd-email" rotulo="E-mail" erro={erros['email']}>
-                  <input id="cd-email" className="entrada" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+                  <input id="cd-email" className="entrada" type="email" value={form.email} disabled={!perm.editarContatos}
+                    onChange={(e) => setForm({ ...form, email: e.target.value })} />
                 </Campo>
               </div>
               <Campo id="cd-obs" rotulo="Observações">
-                <textarea id="cd-obs" className="entrada" value={form.observacoes} onChange={(e) => setForm({ ...form, observacoes: e.target.value })} />
+                <textarea id="cd-obs" className="entrada" value={form.observacoes} disabled={!perm.editarContatos}
+                  onChange={(e) => setForm({ ...form, observacoes: e.target.value })} />
               </Campo>
-              <div className="linha-acoes">
-                <button type="submit" className="btn btn-primario" disabled={!alterado || salvando}>{salvando ? 'Salvando…' : 'Salvar alterações'}</button>
-                {alterado && <button type="button" className="btn btn-fantasma" onClick={() => setForm({ nome: c.nome ?? '', telefone: telefone(c.telefone), email: c.email ?? '', observacoes: c.observacoes ?? '' })}>Descartar</button>}
-              </div>
+              {perm.editarContatos && (
+                <div className="linha-acoes">
+                  <button type="submit" className="btn btn-primario" disabled={!alterado || salvando}>{salvando ? 'Salvando…' : 'Salvar alterações'}</button>
+                  {alterado && <button type="button" className="btn btn-fantasma" onClick={() => setForm({ nome: c.nome ?? '', telefone: telefone(c.telefone), email: c.email ?? '', observacoes: c.observacoes ?? '' })}>Descartar</button>}
+                </div>
+              )}
             </form>
           </section>
 

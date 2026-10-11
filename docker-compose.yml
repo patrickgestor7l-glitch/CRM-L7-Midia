@@ -1,0 +1,55 @@
+# CRM L7 — stack de produção (Postgres + aplicação).
+#
+# Defina os segredos num arquivo .env ao lado deste (ou nas variáveis do stack
+# no Portainer). NUNCA comite o .env. Veja deploy/GUIA-DEPLOY.md.
+#
+# O app precisa ficar atrás de um proxy HTTPS (Traefik/Nginx) e BASE_URL deve
+# ser a URL pública https — a Uazapi só entrega webhook em HTTPS público.
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: postgres
+    volumes:
+      - crm_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      COOKIE_SECURE: "true"
+      # Admin (superusuário) — usado só para migrar/provisionar no boot.
+      DATABASE_ADMIN_URL: postgres://postgres:${POSTGRES_PASSWORD}@db:5432/postgres
+      # Aplicação — role crm_app, sem BYPASSRLS. A senha deve bater com CRM_APP_PASSWORD.
+      DATABASE_URL: postgres://crm_app:${CRM_APP_PASSWORD}@db:5432/crm
+      CRM_APP_PASSWORD: ${CRM_APP_PASSWORD}
+      # Cifra os tokens das instâncias WhatsApp. Gere com: openssl rand -base64 32
+      MASTER_KEY_BASE64: ${MASTER_KEY_BASE64}
+      # URL pública https do CRM (onde a Uazapi entrega o webhook).
+      BASE_URL: ${BASE_URL}
+      # Uazapi
+      UAZAPI_SERVER_URL: ${UAZAPI_SERVER_URL}
+      UAZAPI_ADMIN_TOKEN: ${UAZAPI_ADMIN_TOKEN}
+      # Empresa + admin criados no primeiro boot (idempotente).
+      NOME_EMPRESA: ${NOME_EMPRESA}
+      ADMIN_NOME: ${ADMIN_NOME}
+      ADMIN_EMAIL: ${ADMIN_EMAIL}
+      ADMIN_SENHA: ${ADMIN_SENHA}
+    ports:
+      - "3000:3000"
+    restart: unless-stopped
+
+volumes:
+  crm_db:

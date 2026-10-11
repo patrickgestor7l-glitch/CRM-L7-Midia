@@ -10,7 +10,8 @@ import { GavetaOportunidade } from '../componentes/oportunidade.tsx';
 
 export function Funil() {
   const avisar = useAviso();
-  const { versao, sinalizarMudanca } = useApoio();
+  const { versao, sinalizarMudanca, sessao } = useApoio();
+  const perm = sessao.permissoes;
   const { busca } = useLocal();
   const aberta = busca.get('op');
   const carga = useCarga(() => api.get<KanbanDTO>('/api/kanban'), [versao], 15000);
@@ -88,11 +89,15 @@ export function Funil() {
             </div>
             <div className="cartoes">
               {col.oportunidades.length === 0 && <div className="coluna-vazia">Arraste um cartão para cá</div>}
-              {col.oportunidades.map((op) => (
-                <Cartao key={op.id} op={op} movendo={movendo === op.id} arrastando={arrastando === op.id}
-                  aoIniciar={() => setArrastando(op.id)} aoTerminar={() => { setArrastando(null); setAlvo(null); }}
-                  abrir={() => definirParametro('op', op.id)} />
-              ))}
+              {col.oportunidades.map((op) => {
+                const podeMover = perm.editarTodasOportunidades || op.responsavelId === sessao.usuario.id;
+                return (
+                  <Cartao key={op.id} op={op} movendo={movendo === op.id} arrastando={arrastando === op.id}
+                    podeMover={podeMover}
+                    aoIniciar={() => setArrastando(op.id)} aoTerminar={() => { setArrastando(null); setAlvo(null); }}
+                    abrir={() => definirParametro('op', op.id)} />
+                );
+              })}
             </div>
           </section>
         ))}
@@ -106,8 +111,8 @@ export function Funil() {
   );
 }
 
-function Cartao({ op, movendo, arrastando, aoIniciar, aoTerminar, abrir }: {
-  op: OportunidadeDTO; movendo: boolean; arrastando: boolean; aoIniciar: () => void; aoTerminar: () => void; abrir: () => void;
+function Cartao({ op, movendo, arrastando, podeMover, aoIniciar, aoTerminar, abrir }: {
+  op: OportunidadeDTO; movendo: boolean; arrastando: boolean; podeMover: boolean; aoIniciar: () => void; aoTerminar: () => void; abrir: () => void;
 }) {
   return (
     // div com role=button, não <button>: o Firefox não arrasta elementos <button>.
@@ -115,9 +120,9 @@ function Cartao({ op, movendo, arrastando, aoIniciar, aoTerminar, abrir }: {
       role="button"
       tabIndex={0}
       className={`cartao${movendo ? ' movendo' : ''}${arrastando ? ' arrastando' : ''}`}
-      draggable
+      draggable={podeMover}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); abrir(); } }}
-      onDragStart={(e) => { e.dataTransfer.setData('text/plain', op.id); e.dataTransfer.effectAllowed = 'move'; aoIniciar(); }}
+      onDragStart={(e) => { if (!podeMover) return; e.dataTransfer.setData('text/plain', op.id); e.dataTransfer.effectAllowed = 'move'; aoIniciar(); }}
       onDragEnd={aoTerminar}
       onClick={abrir}
       aria-label={`${nomeOuTelefone(op.contatoNome, op.contatoTelefone)}, ${op.titulo}. Abrir detalhes`}
