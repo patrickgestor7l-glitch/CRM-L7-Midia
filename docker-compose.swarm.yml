@@ -1,0 +1,98 @@
+# CRM L7 — stack de produção para Docker Swarm + Traefik (Portainer).
+#
+# Como usar: ver deploy/GUIA-DEPLOY-PORTAINER.md
+#
+# ATENÇÃO:
+#   - Esta stack supõe que o Traefik já está rodando no Swarm e expondo a rede
+#     externa definida em TRAEFIK_NETWORK (padrão: network_public).
+#   - O certresolver do Traefik (quem emite o HTTPS via Let's Encrypt) deve
+#     chamar-se TRAEFIK_CERTRESOLVER (padrão: letsencrypt). Troque pelo nome
+#     que o seu Traefik usa, se for diferente.
+#   - Variáveis sem valor padrão são obrigatórias — defina no "Environment
+#     variables" da stack no Portainer.
+#   - BASE_URL precisa ser a URL pública https — a Uazapi só entrega webhook
+#     em HTTPS público.
+
+version: "3.8"
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: postgres
+    volumes:
+      - crm_db:/var/lib/postgresql/data
+    networks:
+      - crm_interna
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: any
+      placement:
+        constraints:
+          - node.role == manager
+
+  app:
+    # A imagem é construída pelo Portainer a partir do próprio repositório
+    # GitHub ao criar a stack (modo "Repository"). Sem registry externo.
+    build: .
+    depends_on:
+      - db
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      COOKIE_SECURE: "true"
+      DATABASE_ADMIN_URL: postgres://postgres:${POSTGRES_PASSWORD}@db:5432/postgres
+      DATABASE_URL: postgres://crm_app:${CRM_APP_PASSWORD}@db:5432/crm
+      CRM_APP_PASSWORD: ${CRM_APP_PASSWORD}
+      MASTER_KEY_BASE64: ${MASTER_KEY_BASE64}
+      BASE_URL: ${BASE_URL}
+      UAZAPI_SERVER_URL: ${UAZAPI_SERVER_URL}
+      UAZAPI_ADMIN_TOKEN: ${UAZAPI_ADMIN_TOKEN}
+      NOME_EMPRESA: ${NOME_EMPRESA}
+      ADMIN_NOME: ${ADMIN_NOME}
+      ADMIN_EMAIL: ${ADMIN_EMAIL}
+      ADMIN_SENHA: ${ADMIN_SENHA}
+    networks:
+      - crm_interna
+      - traefik_publica
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: any
+      update_config:
+        order: stop-first
+      labels:
+        - "traefik.enable=true"
+        - "traefik.docker.network=${TRAEFIK_NETWORK:-network_public}"
+        # Roteador HTTPS
+        - "traefik.http.routers.crm-l7.rule=Host(`${CRM_HOST}`)"
+        - "traefik.http.routers.crm-l7.entrypoints=websecure"
+        - "traefik.http.routers.crm-l7.tls=true"
+        - "traefik.http.routers.crm-l7.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencrypt}"
+        - "traefik.http.routers.crm-l7.service=crm-l7"
+        # Serviço (porta interna do app)
+        - "traefik.http.services.crm-l7.loadbalancer.server.port=3000"
+        # Redirect HTTP → HTTPS
+        - "traefik.http.routers.crm-l7-http.rule=Host(`${CRM_HOST}`)"
+        - "traefik.http.routers.crm-l7-http.entrypoints=web"
+        - "traefik.http.routers.crm-l7-http.middlewares=crm-l7-redirect"
+        - "traefik.http.middlewares.crm-l7-redirect.redirectscheme.scheme=https"
+        - "traefik.http.middlewares.crm-l7-redirect.redirectscheme.permanent=true"
+
+networks:
+  crm_interna:
+    driver: overlay
+    attachable: false
+  traefik_publica:
+    external: true
+    name: ${TRAEFIK_NETWORK:-network_public}
+
+volumes:
+  crm_db:

@@ -38,17 +38,22 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
   `npm run verificar` antes de considerar qualquer entrega terminada.
 - **Código publicado em
   `github.com/patrickgestor7l-glitch/CRM-L7-Midia`, branch `main`.** Ainda
-  **não está em deploy** — roda só localmente (`npm run demo`) até alguém
-  subir no VPS do Patrick (Portainer/Docker Swarm + Traefik). O
-  `docker-compose.yml` atual está no formato *standalone* e **precisa ser
-  adaptado para Swarm** (labels do Traefik) antes do primeiro deploy real —
-  isso ainda não foi feito.
+  **não está em deploy em produção** — roda só localmente (`npm run demo`).
+  A stack para Docker Swarm + Traefik já está pronta em
+  `docker-compose.swarm.yml`, com labels do Traefik, redirect HTTP→HTTPS e
+  rede externa parametrizada. O passo a passo para o Patrick subir pelo
+  Portainer está em `deploy/GUIA-DEPLOY-PORTAINER.md`. O
+  `docker-compose.yml` original foi mantido no formato *standalone* para
+  rodar com Docker local em desenvolvimento. Falta o Patrick executar o
+  guia (criar o DNS do subdomínio `crm.agencial7midia.com.br` e a stack no
+  Portainer).
 - **Sem CI configurado.** A suíte de 101 testes só roda quando alguém
   chama `npm run test:integracao` manualmente.
 
 ### Pendências de maior prioridade, nesta ordem
-1. Adaptar `docker-compose.yml` para Docker Swarm + Traefik (bloqueia o
-   primeiro deploy real).
+1. Patrick executar `deploy/GUIA-DEPLOY-PORTAINER.md` (ação dele, não do
+   código): criar o DNS do subdomínio e a stack no Portainer, confirmar
+   que o CRM responde em https://crm.agencial7midia.com.br.
 2. C-08 a C-10 — atividades e "próxima ação" por oportunidade (ainda não
    iniciado).
 3. C-12 — registro de eventos de conversão (ainda não iniciado).
