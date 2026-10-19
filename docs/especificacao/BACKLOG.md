@@ -1,6 +1,18 @@
 # BACKLOG — Plano de Execução
 **Versão 1.3 · 09/10/2026 · Núcleo funcional implementado sobre PostgreSQL**
 
+> **Aviso de desatualização (19/10/2026):** este arquivo não foi
+> re-marcado depois de duas entregas importantes. **F-05 (permissões por
+> papel) está concluído** — matriz aplicada no backend e refletida no
+> frontend, não só "papéis gravados" como a linha abaixo ainda diz.
+> **O envio e recebimento real de mensagens pelo WhatsApp também está
+> implementado e testado** (outbox durável, worker com retry/backoff,
+> webhook gravando direto no Postgres) — não é mais o caso de "envio real
+> não existe" nem "fila ainda em memória" nas linhas de W-03/W-04/W-07
+> abaixo. O código está publicado e commitado, mas **ainda não está em
+> deploy de produção**. Para o estado atual confiável, veja `CLAUDE.md`
+> na raiz do repositório antes de confiar nos checkmarks desta seção.
+
 **Marcação de progresso:** ✅ concluído e verificado · 🟡 parcial (prova técnica feita, falta a versão de produto) · ⬜ não iniciado.
 
 A prova técnica `poc-uazapi` (96 testes, 0 falhas) adiantou parte da Etapa 2 em escopo isolado. **Nada ali está pronto para produção**: o store é em memória e a fila não é durável. O que foi verificado está marcado abaixo; o resto segue como estava.

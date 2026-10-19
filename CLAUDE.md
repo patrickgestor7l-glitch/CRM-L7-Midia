@@ -1,0 +1,150 @@
+# CRM L7 — guia para quem (ou o que) abrir este repositório
+
+Este arquivo é o ponto de entrada. Leia-o antes de tocar em qualquer código.
+Ele existe porque o desenvolvimento começou em sessões de chat (Claude.ai) e
+migrou para o Claude Code — este arquivo é a ponte: consolida onde o projeto
+está, as decisões já tomadas e as restrições que não podem ser quebradas.
+
+## O que é este projeto
+
+CRM de vendas conversacionais via WhatsApp, construído pela L7 Mídia
+(agência de marketing digital) para **uso próprio e para revenda aos
+clientes da agência** (clínicas estéticas, negócios locais, vendedores de
+infoproduto). Não é um projeto de estudo — é um produto que vai rodar em
+produção com dados e clientes reais do dono da agência.
+
+Dono do produto: Patrick (não-técnico em código; acompanha e aprova por
+decisão, não por linha de código). Trata qualquer trabalho aqui como
+deliverable de produção — sem gambiarra, sem "depois eu arrumo".
+
+## Onde paramos (19/10/2026)
+
+- **Núcleo funcional completo**: caixa de entrada, Kanban, contatos,
+  oportunidades, histórico, tudo gravando em PostgreSQL real com RLS
+  (isolamento por empresa garantido pelo banco, não pela aplicação).
+- **WhatsApp real (envio E recebimento) está implementado e testado** —
+  não é só o self-service de conectar/desconectar: a mensagem que o
+  atendente manda pela caixa de entrada **sai de verdade** pelo WhatsApp
+  quando o canal está conectado, e a resposta do lead **chega de verdade**
+  via webhook. Ver `docs/10-GUIA-WHATSAPP-REAL-E-DEPLOY.md` (se não existir
+  aqui, está nos documentos do projeto no Claude.ai) para o passo a passo
+  de deploy e conexão.
+- **Permissões por papel (F-05) implementadas**: admin/supervisor têm
+  acesso total; atendente é restrito (não edita contato, não vê/altera
+  financeiro, não marca ganho/perda, só edita as próprias
+  oportunidades/conversas). Aplicado no backend (rotas) e refletido no
+  frontend (`PermissoesDTO`).
+- **101 testes de integração contra Postgres real, 0 falhas.** Rode
+  `npm run verificar` antes de considerar qualquer entrega terminada.
+- **Código publicado em
+  `github.com/patrickgestor7l-glitch/CRM-L7-Midia`, branch `main`.** Ainda
+  **não está em deploy** — roda só localmente (`npm run demo`) até alguém
+  subir no VPS do Patrick (Portainer/Docker Swarm + Traefik). O
+  `docker-compose.yml` atual está no formato *standalone* e **precisa ser
+  adaptado para Swarm** (labels do Traefik) antes do primeiro deploy real —
+  isso ainda não foi feito.
+- **Sem CI configurado.** A suíte de 101 testes só roda quando alguém
+  chama `npm run test:integracao` manualmente.
+
+### Pendências de maior prioridade, nesta ordem
+1. Adaptar `docker-compose.yml` para Docker Swarm + Traefik (bloqueia o
+   primeiro deploy real).
+2. C-08 a C-10 — atividades e "próxima ação" por oportunidade (ainda não
+   iniciado).
+3. C-12 — registro de eventos de conversão (ainda não iniciado).
+4. CI rodando a suíte de integração a cada commit.
+5. Mídia (áudio/imagem/documento) no WhatsApp real — hoje só texto.
+6. Iniciar conversa "do zero" com um número que nunca mandou mensagem —
+   hoje o envio real só responde quem já está numa conversa existente.
+
+A lista completa e detalhada de tarefas, com IDs e critérios de aceite,
+está em `docs/especificacao/BACKLOG.md`. **Esse arquivo tem entradas
+desatualizadas** sobre F-05 e sobre o envio/recebimento real do WhatsApp
+(foram escritas antes dessas duas coisas ficarem prontas) — confie neste
+CLAUDE.md para o estado atual, não nos checkmarks antigos do backlog.
+
+## Documentação de referência (leia antes de decisões grandes)
+
+- `docs/especificacao/PRD.md` — requisitos de produto, regras de negócio
+  (RN-*), matriz de permissões.
+- `docs/especificacao/ARQUITETURA.md` — desenho técnico, decisões de
+  arquitetura (DEC-*).
+- `docs/especificacao/DECISOES-TOMADAS.md` — decisões já fechadas; não
+  reabrir sem motivo novo.
+- `docs/especificacao/BACKLOG.md` — backlog com IDs e esforço estimado
+  (ver aviso de desatualização acima).
+- `docs/especificacao/MVP.md`, `RESULTADOS-PROVA-TECNICA.md` — histórico.
+- `README.md` — como rodar localmente, logins de demonstração.
+
+## Restrições que não podem ser quebradas (valem para qualquer sessão)
+
+Essas vieram de instruções explícitas do Patrick ao longo do projeto.
+Prevalecem sobre qualquer conveniência de implementação:
+
+- **Não reconstruir a interface nem alterar funcionalidades existentes
+  sem necessidade** — mudanças cirúrgicas, não refatorações por estética.
+- **Tokens e credenciais ficam exclusivamente no backend.** Nunca no
+  frontend, nunca em log, nunca em mensagem de erro.
+- **Não confiar em identificação de empresa declarada livremente no
+  payload** — isolamento é sempre via RLS/contexto de sessão, nunca via
+  campo que o cliente manda.
+- **Nenhuma alteração remota numa instância real da Uazapi (ou qualquer
+  integração externa) sem autorização explícita do Patrick, passo a
+  passo.** Ações que mudam estado fora deste repositório (chamar a API da
+  Uazapi com token real, alterar config de produção, etc.) são
+  apresentadas como comando para o Patrick executar/autorizar — nunca
+  disparadas sozinhas, mesmo que a sessão tenha o token em mãos.
+  **Mock não conta como conexão real.** Nunca reportar uma integração como
+  "funcionando de verdade" se só foi testada com servidor mock.
+- **Não commitar segredo nenhum** (`.env`, tokens reais, chaves). Verifique
+  `git status`/`git diff --cached` antes de qualquer commit.
+- **Patrick não lê código.** Toda explicação técnica para ele vai em
+  linguagem simples, com passo a passo de interface (GitHub web UI,
+  Portainer) quando a ação é dele — nunca "edite esta linha do arquivo X".
+
+## Como trabalhar neste repo
+
+### Stack e convenções
+- Node.js 22+, TypeScript executado direto via `--experimental-strip-types`
+  (sem build step no backend). **Isso proíbe**: parâmetros de construtor
+  com modificador de acesso (`constructor(private x: T)`) e `enum` —
+  nenhum dos dois é aceito pelo strip-types. Use union types literais em
+  vez de enum, e atribuição explícita em vez de parameter properties.
+- Frontend: React 18 + Vite 5, em `web/`.
+- Banco: PostgreSQL 17. Em dev, embutido (`embedded-postgres`, sem Docker
+  precisar estar instalado). Isolamento multiempresa via **RLS forçado**
+  (`FORCE ROW LEVEL SECURITY`) em todas as tabelas com dado de empresa —
+  nunca confie em `WHERE empresa_id = ...` na aplicação como única
+  barreira.
+- Dois roles de banco: `crm_owner` (NOLOGIN, BYPASSRLS, dono das tabelas)
+  e `crm_app` (LOGIN, sem BYPASSRLS — é com quem a aplicação conecta).
+  Login e troca de instância WhatsApp passam por funções
+  `SECURITY DEFINER` com `search_path` fixo.
+- Credenciais (tokens de instância WhatsApp) ficam cifradas no banco
+  (AES-256-GCM, chave mestra fora do banco) — ver `server/lib/crypto.ts`.
+- Mensagem simulada vs. enviada de verdade é decidido **só pelo estado do
+  canal no banco**, nunca por um campo que o cliente manda — e há um
+  `CHECK` no Postgres (`interface_real_tem_envio`) que impede fisicamente
+  uma mensagem se passar por enviada sem ter passado pela outbox. Não
+  remova nem contorne esse tipo de trava de honestidade.
+
+### Comandos
+```
+npm install              # uma vez
+npm run demo             # roda local, Postgres embutido, dados de demo
+npm run demo:reset       # idem, zerando os dados
+npm run typecheck        # tsc --noEmit (backend + frontend)
+npm run test:unit        # testes unitários
+npm run test:integracao  # 101 testes contra Postgres real — rode sempre
+npm run test:e2e         # roteiro no Chromium
+npm run verificar        # typecheck + test + e2e — rode antes de entregar
+```
+
+### Antes de qualquer entrega
+1. `npm run typecheck` limpo.
+2. `npm run test:integracao` verde (101 testes hoje — se você adicionar
+   funcionalidade, adicione teste; se o número cair, pare e investigue).
+3. Se mudou frontend: `npx vite build web --emptyOutDir` sem erro.
+4. Revisar `git diff` antes de commitar — nenhum `.env`, nenhum token.
+5. Reportar ao Patrick em linguagem simples: o que mudou, o que ele
+   precisa fazer (se algo), o que ainda falta.

@@ -2,7 +2,7 @@
 
 Primeira versão navegável do CRM: **caixa de entrada, funil (Kanban), contatos e oportunidades**, gravando num PostgreSQL real, com isolamento entre empresas garantido pelo próprio banco.
 
-> **Nada aqui fala com o WhatsApp.** Não há conexão com a Uazapi, Meta ou Google nesta versão. As mensagens de entrada são criadas pelo **simulador** e as respostas são **registradas, não enviadas**. Toda mensagem simulada aparece com hachura diagonal e um rótulo, e o banco de dados impede que ela seja gravada como se fosse real.
+> **Neste modo local (`npm run demo`) nada fala com o WhatsApp de verdade.** As mensagens de entrada são criadas pelo **simulador** e as respostas são **registradas, não enviadas**. Toda mensagem simulada aparece com hachura diagonal e um rótulo. Fora deste modo local, o CRM já é capaz de enviar e receber mensagens reais pelo WhatsApp (via Uazapi) — veja `CLAUDE.md` e o guia de deploy para como ligar isso em produção. O banco impede que uma mensagem simulada seja gravada como se fosse real.
 
 ---
 
