@@ -34,8 +34,21 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
   financeiro, não marca ganho/perda, só edita as próprias
   oportunidades/conversas). Aplicado no backend (rotas) e refletido no
   frontend (`PermissoesDTO`).
-- **101 testes de integração contra Postgres real, 0 falhas.** Rode
-  `npm run verificar` antes de considerar qualquer entrega terminada.
+- **Identidade visual L7 aplicada (09/12/2026)**: paleta azul/marinho,
+  barra lateral com marca e ícones, cartões com selo de status, balão de
+  saída no verde do WhatsApp, fonte Inter auto-hospedada. O sistema
+  visual vive quase todo em `web/src/estilos.css` — os nomes de classe
+  foram preservados, então restyle se faz lá, sem mexer nas telas. **A
+  hachura que marca o que é simulado é trava de honestidade do produto:
+  não remova.** Proposta aprovada pelo Patrick antes de aplicar.
+- **101 testes de integração contra Postgres real, 0 falhas; 60
+  unitários; 12/12 no e2e.** Rode `npm run verificar` antes de
+  considerar qualquer entrega terminada. Dois bugs que faziam a
+  verificação mentir já foram corrigidos (09/12/2026): o `spawn` do
+  `test:integracao` quebrava no Windows em `C:\Program Files\...` e a
+  suíte inteira não rodava; e um passo do e2e procurava um rótulo que
+  tinha sido renomeado. Se a contagem cair, pare e investigue — e
+  desconfie de suíte que "passa" rápido demais.
 - **Código publicado em
   `github.com/patrickgestor7l-glitch/CRM-L7-Midia`, branch `main`.** Ainda
   **não está em deploy em produção** — roda só localmente (`npm run demo`).
