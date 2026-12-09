@@ -5,6 +5,7 @@ import { gerarCsv, lerCsv } from '../lib/csv.ts';
 import { normalizarTelefoneDigitado } from '../lib/phone.ts';
 import { historicoContato } from './historico.ts';
 import { paraContato, paraOportunidade, SELECT_OPORTUNIDADE } from './mapeadores.ts';
+import { etapaAtiva } from './funil.ts';
 import { criarOportunidade } from './oportunidades.ts';
 
 export interface DadosContato {
@@ -153,26 +154,27 @@ export async function excluirContatos(c: Cliente, ids: string[]): Promise<{ excl
 }
 
 /**
- * Move os contatos para uma etapa do funil: as oportunidades em aberto deles
- * mudam de etapa (o histórico de etapa registra cada mudança); quem não tem
- * oportunidade em aberto ganha uma nova já nessa etapa.
+ * Move os contatos para uma etapa: as oportunidades em aberto deles NO FUNIL
+ * dessa etapa mudam de etapa (o histórico registra cada mudança); quem não tem
+ * oportunidade em aberto nesse funil ganha uma nova já nessa etapa. O que o
+ * contato tem em outros funis não muda.
  */
 export async function moverContatosParaEtapa(
   c: Cliente, ids: string[], etapaId: string, responsavelId: string | null,
 ): Promise<{ movidas: number; criadas: number }> {
-  const etapa = await c.query('SELECT id FROM etapa WHERE id = $1', [etapaId]);
-  if (!etapa.rows[0]) throw new ErroHttp(422, 'etapa_invalida', 'Etapa não encontrada.');
+  const etapa = await etapaAtiva(c, etapaId);
   const movidas = await c.query(
     `UPDATE oportunidade SET etapa_id = $2
-      WHERE contato_id = ANY($1::uuid[]) AND status_comercial = 'em_aberto' AND etapa_id <> $2
+      WHERE contato_id = ANY($1::uuid[]) AND pipeline_id = $3 AND status_comercial = 'em_aberto' AND etapa_id <> $2
       RETURNING id`,
-    [ids, etapaId],
+    [ids, etapaId, etapa.pipeline_id],
   );
   const sem = await c.query<{ id: string; nome: string | null; telefone_e164: string }>(
     `SELECT ct.id, ct.nome, ct.telefone_e164 FROM contato ct
       WHERE ct.id = ANY($1::uuid[])
-        AND NOT EXISTS (SELECT 1 FROM oportunidade o WHERE o.contato_id = ct.id AND o.status_comercial = 'em_aberto')`,
-    [ids],
+        AND NOT EXISTS (SELECT 1 FROM oportunidade o
+                         WHERE o.contato_id = ct.id AND o.pipeline_id = $2 AND o.status_comercial = 'em_aberto')`,
+    [ids, etapa.pipeline_id],
   );
   for (const ct of sem.rows) {
     await criarOportunidade(c, { contatoId: ct.id, titulo: ct.nome?.trim() || ct.telefone_e164, etapaId, responsavelId });
@@ -193,7 +195,7 @@ export async function exportarContatos(c: Cliente, f: { ids?: string[]; busca?: 
   else lista = (await listarContatos(c, f.busca, null)).map((x) => x.id);
   const r = await c.query(
     `SELECT ct.nome, ct.telefone_e164, ct.email, ct.observacoes, ct.origem, ct.criado_em,
-            (SELECT e.nome FROM oportunidade o JOIN etapa e ON e.id = o.etapa_id
+            (SELECT p.nome || ' › ' || e.nome FROM oportunidade o JOIN etapa e ON e.id = o.etapa_id JOIN pipeline p ON p.id = o.pipeline_id
               WHERE o.contato_id = ct.id AND o.status_comercial = 'em_aberto'
               ORDER BY o.criada_em DESC LIMIT 1) AS etapa,
             (SELECT count(*)::int FROM oportunidade o WHERE o.contato_id = ct.id AND o.status_comercial = 'em_aberto') AS abertas
@@ -203,7 +205,7 @@ export async function exportarContatos(c: Cliente, f: { ids?: string[]; busca?: 
     [lista],
   );
   return gerarCsv(
-    ['Nome', 'Telefone', 'E-mail', 'Observações', 'Origem', 'Etapa do funil', 'Oportunidades em aberto', 'Cadastrado em'],
+    ['Nome', 'Telefone', 'E-mail', 'Observações', 'Origem', 'Funil › etapa', 'Oportunidades em aberto', 'Cadastrado em'],
     r.rows.map((l) => [
       l['nome'] as string | null, telefoneLegivel(l['telefone_e164'] as string), l['email'] as string | null,
       l['observacoes'] as string | null, l['origem'] as string | null, l['etapa'] as string | null, Number(l['abertas']),

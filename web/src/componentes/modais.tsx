@@ -42,9 +42,30 @@ function ErroComAtalho({ erro, fechar }: { erro: ErroApi | null; fechar: () => v
   );
 }
 
-export function ModalNovoLead({ fechar }: { fechar: () => void }) {
+/** Com mais de um funil, deixa escolher em qual a oportunidade nasce (na 1ª etapa dele). */
+function CampoFunil({ id, valor, aoMudar }: { id: string; valor: string; aoMudar: (v: string) => void }) {
+  const { funis } = useApoio();
+  if (funis.length < 2) return null;
+  return (
+    <Campo id={id} rotulo="Funil" dica="Entra na primeira etapa dele.">
+      <select id={id} className="entrada" value={valor} onChange={(e) => aoMudar(e.target.value)}>
+        {funis.map((f) => <option key={f.id} value={f.id}>{f.nome}{f.principal ? ' (principal)' : ''}</option>)}
+      </select>
+    </Campo>
+  );
+}
+
+function usePrimeiraEtapa(funilInicial?: string) {
+  const { funis, funil } = useApoio();
+  const [funilId, setFunilId] = useState(funilInicial && funis.some((f) => f.id === funilInicial) ? funilInicial : funil.id);
+  const etapaId = funis.find((f) => f.id === funilId)?.etapas[0]?.id ?? null;
+  return { funilId, setFunilId, etapaId };
+}
+
+export function ModalNovoLead({ fechar, funilInicial }: { fechar: () => void; funilInicial?: string }) {
   const avisar = useAviso();
   const { sinalizarMudanca } = useApoio();
+  const destino = usePrimeiraEtapa(funilInicial);
   const [nome, setNome] = useState('');
   const [tel, setTel] = useState('');
   const [email, setEmail] = useState('');
@@ -55,7 +76,7 @@ export function ModalNovoLead({ fechar }: { fechar: () => void }) {
   async function submeter(e: FormEvent) {
     e.preventDefault();
     const r = await enviar(() => api.post<{ conversaId: string; oportunidade: OportunidadeDTO }>('/api/leads', {
-      nome, telefone: tel, email: email || null, titulo: titulo || undefined, valorEstimadoCents: valor,
+      nome, telefone: tel, email: email || null, titulo: titulo || undefined, valorEstimadoCents: valor, etapaId: destino.etapaId,
     }));
     if (r) {
       avisar(`Lead criado: ${nome}`);
@@ -83,6 +104,7 @@ export function ModalNovoLead({ fechar }: { fechar: () => void }) {
           <input id="nl-titulo" className="entrada" value={titulo} onChange={(e) => setTitulo(e.target.value)} />
         </Campo>
         <CampoDinheiro id="nl-valor" rotulo="Valor estimado (opcional)" valor={valor} aoMudar={setValor} />
+        <CampoFunil id="nl-funil" valor={destino.funilId} aoMudar={destino.setFunilId} />
         <ErroComAtalho erro={erro} fechar={fechar} />
         <div className="rodape-modal">
           <button type="button" className="btn btn-fantasma" onClick={fechar}>Cancelar</button>
@@ -206,17 +228,19 @@ export function ModalNovaOportunidade({ contato, fechar, aoCriar }: { contato: {
   const [titulo, setTitulo] = useState('');
   const [valor, setValor] = useState<number | null>(null);
   const { enviando, erro, enviar, campos } = useEnvio();
+  const destino = usePrimeiraEtapa();
   return (
     <Modal titulo="Nova oportunidade" descricao={contato.nome ? `Para ${contato.nome}` : undefined} fechar={fechar}>
       <form noValidate onSubmit={async (e) => {
         e.preventDefault();
-        const op = await enviar(() => api.post<OportunidadeDTO>('/api/oportunidades', { contatoId: contato.id, titulo, valorEstimadoCents: valor }));
+        const op = await enviar(() => api.post<OportunidadeDTO>('/api/oportunidades', { contatoId: contato.id, titulo, valorEstimadoCents: valor, etapaId: destino.etapaId }));
         if (op) { aoCriar(op); fechar(); }
       }}>
         <Campo id="no-titulo" rotulo="O que está sendo vendido" erro={campos['titulo']}>
           <input id="no-titulo" className="entrada" value={titulo} onChange={(e) => setTitulo(e.target.value)} autoFocus />
         </Campo>
         <CampoDinheiro id="no-valor" rotulo="Valor estimado" valor={valor} aoMudar={setValor} />
+        <CampoFunil id="no-funil" valor={destino.funilId} aoMudar={destino.setFunilId} />
         {erro && !Object.keys(campos).length && <div className="alerta alerta-erro">{erro.message}</div>}
         <div className="rodape-modal">
           <button type="button" className="btn btn-fantasma" onClick={fechar}>Cancelar</button>

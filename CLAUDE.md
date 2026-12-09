@@ -56,7 +56,7 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
   foram preservados, então restyle se faz lá, sem mexer nas telas. **A
   hachura que marca o que é simulado é trava de honestidade do produto:
   não remova.** Proposta aprovada pelo Patrick antes de aplicar.
-- **156 testes de integração contra Postgres real, 0 falhas; 93
+- **178 testes de integração contra Postgres real, 0 falhas; 93
   unitários; 12/12 no e2e.** Rode `npm run verificar` antes de
   considerar qualquer entrega terminada. Dois bugs que faziam a
   verificação mentir já foram corrigidos (09/12/2026): o `spawn` do
@@ -108,6 +108,16 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
    oportunidade em aberto ganha uma), exportar e importar CSV (`;` + BOM para
    o Excel; telefone que já existe não é alterado). Só admin/supervisor.
    Rotas `POST /api/contatos/{excluir,mover-etapa,exportar,importar}`.
+   **Vários funis (09/12/2026, aguardando deploy):** criar, renomear e apagar
+   funis; criar, renomear, reordenar e apagar etapas (aba de funis + "Editar
+   funil" na tela Funil; só admin/supervisor). Um funil é o **principal**: lead
+   novo do WhatsApp entra na 1ª etapa dele; o principal não pode ser apagado.
+   Apagar etapa/funil com lead pede para onde os leads vão (etapa: só os em
+   aberto; funil: todos). Funil/etapa apagados ficam no banco com
+   `excluido_em`/`excluida_em` (migração 0007) porque o histórico de etapa
+   aponta para eles. Escolher etapa de outro funil muda a oportunidade de funil.
+   Rotas `/api/funis`, `/api/funis/:id/{etapas,ordem,excluir}`, `/api/etapas/:id`,
+   `GET /api/kanban?funil=`.
 1. Patrick executar `deploy/GUIA-DEPLOY-PORTAINER.md` (ação dele, não do
    código): criar o DNS do subdomínio e a stack no Portainer, confirmar
    que o CRM responde em https://crm.agencial7midia.com.br.
@@ -197,14 +207,14 @@ npm run demo             # roda local, Postgres embutido, dados de demo
 npm run demo:reset       # idem, zerando os dados
 npm run typecheck        # tsc --noEmit (backend + frontend)
 npm run test:unit        # testes unitários
-npm run test:integracao  # 156 testes contra Postgres real — rode sempre
+npm run test:integracao  # 178 testes contra Postgres real — rode sempre
 npm run test:e2e         # roteiro no Chromium
 npm run verificar        # typecheck + test + e2e — rode antes de entregar
 ```
 
 ### Antes de qualquer entrega
 1. `npm run typecheck` limpo.
-2. `npm run test:integracao` verde (156 testes hoje — se você adicionar
+2. `npm run test:integracao` verde (178 testes hoje — se você adicionar
    funcionalidade, adicione teste; se o número cair, pare e investigue).
 3. Se mudou frontend: `npx vite build web --emptyOutDir` sem erro.
 4. Revisar `git diff` antes de commitar — nenhum `.env`, nenhum token.

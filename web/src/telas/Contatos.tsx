@@ -7,11 +7,11 @@ import { definirParametro, navegar, useLocal } from '../lib/navegacao.ts';
 import { Campo, Carregando, Falha, Modal, SeloStatus, useAviso, Vazio } from '../componentes/base.tsx';
 import { useApoio } from '../componentes/contexto.tsx';
 import { ModalNovaOportunidade, ModalNovoContato } from '../componentes/modais.tsx';
-import { GavetaOportunidade, Historico } from '../componentes/oportunidade.tsx';
+import { GavetaOportunidade, Historico, OpcoesEtapas } from '../componentes/oportunidade.tsx';
 
 export function Contatos() {
   const { busca } = useLocal();
-  const { versao, sessao, funil, sinalizarMudanca } = useApoio();
+  const { versao, sessao, funis, sinalizarMudanca } = useApoio();
   const podeGerenciar = sessao.permissoes.editarContatos;
   const avisar = useAviso();
   const [termo, setTermo] = useState(busca.get('busca') ?? '');
@@ -62,7 +62,9 @@ export function Contatos() {
 
   async function moverPara(etapaId: string) {
     if (!etapaId) return;
-    const etapa = funil.etapas.find((e) => e.id === etapaId)?.nome ?? 'a etapa';
+    const f = funis.find((x) => x.etapas.some((e) => e.id === etapaId));
+    const nomeEtapa = f?.etapas.find((e) => e.id === etapaId)?.nome ?? 'a etapa';
+    const etapa = f && funis.length > 1 ? `${f.nome} › ${nomeEtapa}` : nomeEtapa;
     setOcupado(true);
     try {
       const r = await api.post<{ movidas: number; criadas: number }>('/api/contatos/mover-etapa', { ids: [...selecionados], etapaId });
@@ -112,7 +114,7 @@ export function Contatos() {
           <select id="massa-etapa" className="entrada seletor-compacto" value="" disabled={ocupado}
             onChange={(e) => void moverPara(e.target.value)}>
             <option value="">Mover para etapa…</option>
-            {funil.etapas.map((e) => <option key={e.id} value={e.id}>{e.nome}</option>)}
+            <OpcoesEtapas />
           </select>
           <button className="btn btn-pequeno" disabled={ocupado} onClick={() => void exportar(true)}>Exportar selecionados</button>
           <button className="btn btn-pequeno btn-perigo" disabled={ocupado} onClick={() => setConfirmarExclusao(true)}>Apagar</button>
@@ -292,7 +294,7 @@ async function lerTexto(f: File): Promise<string> {
 
 export function ContatoDetalhe({ id }: { id: string }) {
   const avisar = useAviso();
-  const { sinalizarMudanca, sessao } = useApoio();
+  const { sinalizarMudanca, sessao, funis } = useApoio();
   const perm = sessao.permissoes;
   const carga = useCarga(() => api.get<ContatoDetalheDTO>(`/api/contatos/${id}`), [id]);
   const [form, setForm] = useState({ nome: '', telefone: '', email: '', observacoes: '' });
@@ -399,7 +401,7 @@ export function ContatoDetalhe({ id }: { id: string }) {
                     <button key={o.id} onClick={() => setOpAberta(o.id)}>
                       <strong>{o.titulo}</strong>
                       <SeloStatus status={o.statusComercial} />
-                      <span className="mudo">{o.etapaNome} · {o.responsavelNome ?? 'sem responsável'}</span>
+                      <span className="mudo">{funis.length > 1 ? `${o.pipelineNome} › ` : ''}{o.etapaNome} · {o.responsavelNome ?? 'sem responsável'}</span>
                       <span className="num">{dinheiro(o.statusComercial === 'ganho' ? o.valorFechadoCents : o.valorEstimadoCents)}</span>
                     </button>
                   ))}

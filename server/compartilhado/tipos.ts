@@ -45,6 +45,8 @@ export interface EtapaDTO {
   nome: string;
   ordem: number;
   cor: string;
+  /** Oportunidades em aberto nesta etapa (só na lista de funis). */
+  abertas?: number;
 }
 
 export interface MotivoPerdaDTO {
@@ -55,7 +57,11 @@ export interface MotivoPerdaDTO {
 export interface PipelineDTO {
   id: string;
   nome: string;
+  /** Funil principal: onde entra o lead novo do WhatsApp. */
+  principal: boolean;
   etapas: EtapaDTO[];
+  /** Oportunidades do funil, abertas ou fechadas (só na lista de funis). */
+  totalOportunidades?: number;
   motivosPerda: MotivoPerdaDTO[];
 }
 
@@ -84,6 +90,7 @@ export interface OportunidadeDTO {
   conversaId: string | null;
   anteriorId: string | null;
   pipelineId: string;
+  pipelineNome: string;
   etapaId: string;
   etapaNome: string;
   responsavelId: string | null;

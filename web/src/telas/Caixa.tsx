@@ -625,7 +625,7 @@ function PainelLead({ cv, aoMudar }: { cv: ConversaDetalheDTO; aoMudar: () => vo
             <div className="secao-titulo"><h3>{op.titulo}</h3><EstadoSalvar estado={estadoOp} /></div>
             <TrilhoEtapas etapaId={op.etapaId} />
             <Campo id="pl-etapa" rotulo="Etapa do funil">
-              <SeletorEtapa id="pl-etapa" valor={op.etapaId} desabilitado={!podeEditarOp} aoMudar={(v) => void salvarOp(op.id, { etapaId: v })} />
+              <SeletorEtapa id="pl-etapa" valor={op.etapaId} nomeAtual={op.etapaNome} desabilitado={!podeEditarOp} aoMudar={(v) => void salvarOp(op.id, { etapaId: v })} />
             </Campo>
             <Campo id="pl-resp" rotulo="Responsável pela oportunidade">
               <SeletorResponsavel id="pl-resp" valor={op.responsavelId} aoMudar={(v) => void salvarOp(op.id, { responsavelId: v })} />

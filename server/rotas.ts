@@ -10,7 +10,9 @@ import { comTenant, type ContextoTenant } from './db/conexao.ts';
 import { ErroHttp, Roteador, type Ctx } from './http/roteador.ts';
 import { autenticar, cookieExpirado, cookieSessao, encerrarSessao } from './auth/sessao.ts';
 import { RateLimiter } from './integracao/uazapi/webhook-auth.ts';
-import { listarUsuarios, pipelinePadrao } from './servicos/funil.ts';
+import {
+  atualizarEtapa, atualizarFunil, criarEtapa, criarFunil, excluirEtapa, excluirFunil, listarFunis, listarUsuarios, pipelinePadrao, reordenarEtapas,
+} from './servicos/funil.ts';
 import {
   atualizarContato, criarContato, excluirContatos, exportarContatos, importarContatos, listarContatos, moverContatosParaEtapa, obterContato,
 } from './servicos/contatos.ts';
@@ -180,6 +182,64 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
   r.get('/api/usuarios', async (c) => ({ corpo: await comTenant(ctxDe(c), listarUsuarios) }));
   r.get('/api/funil', async (c) => ({ corpo: await comTenant(ctxDe(c), pipelinePadrao) }));
 
+  // ───────────────────────── Funis e etapas ─────────────────────────
+  // Ler: todos. Criar, renomear, reordenar e apagar: só administração/supervisão.
+
+  r.get('/api/funis', async (c) => ({ corpo: await comTenant(ctxDe(c), listarFunis) }));
+
+  const nomeFunil = z.string().trim().min(1, 'Dê um nome ao funil.').max(80);
+  const nomeEtapa = z.string().trim().min(1, 'Dê um nome à etapa.').max(60);
+  const destino = z.object({ destinoEtapaId: uuid.nullable().optional() }).strict();
+
+  r.post('/api/funis', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'criar funis');
+    const d = z.object({ nome: nomeFunil, etapas: z.array(nomeEtapa).min(1).max(30).optional() }).strict().parse(c.corpo);
+    return { status: 201, corpo: await comTenant(ctx, (db) => criarFunil(db, d)) };
+  });
+
+  r.patch('/api/funis/:id', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'editar funis');
+    const d = z.object({ nome: nomeFunil.optional(), principal: z.boolean().optional() }).strict().parse(c.corpo);
+    return { corpo: await comTenant(ctx, (db) => atualizarFunil(db, id(c), d)) };
+  });
+
+  r.post('/api/funis/:id/excluir', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'apagar funis');
+    const d = destino.parse(c.corpo);
+    return { corpo: await comTenant(ctx, (db) => excluirFunil(db, id(c), d.destinoEtapaId ?? null)) };
+  });
+
+  r.post('/api/funis/:id/etapas', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'criar etapas');
+    const d = z.object({ nome: nomeEtapa }).strict().parse(c.corpo);
+    return { status: 201, corpo: await comTenant(ctx, (db) => criarEtapa(db, id(c), d.nome)) };
+  });
+
+  r.post('/api/funis/:id/ordem', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'reordenar etapas');
+    const d = z.object({ etapaIds: z.array(uuid).min(1).max(30) }).strict().parse(c.corpo);
+    return { corpo: await comTenant(ctx, (db) => reordenarEtapas(db, id(c), d.etapaIds)) };
+  });
+
+  r.patch('/api/etapas/:id', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'editar etapas');
+    const d = z.object({ nome: nomeEtapa.optional(), cor: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Cor inválida.').optional() }).strict().parse(c.corpo);
+    return { corpo: await comTenant(ctx, (db) => atualizarEtapa(db, id(c), d)) };
+  });
+
+  r.post('/api/etapas/:id/excluir', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'apagar etapas');
+    const d = destino.parse(c.corpo);
+    return { corpo: await comTenant(ctx, (db) => excluirEtapa(db, id(c), d.destinoEtapaId ?? null)) };
+  });
+
   // ───────────────────────── Conversas ─────────────────────────
 
   r.get('/api/conversas', async (c) => {
@@ -344,7 +404,11 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
 
   // ───────────────────────── Oportunidades e Kanban ─────────────────────────
 
-  r.get('/api/kanban', async (c) => ({ corpo: await comTenant(ctxDe(c), kanban) }));
+  r.get('/api/kanban', async (c) => {
+    const funil = c.url.searchParams.get('funil');
+    const funilId = funil ? uuid.parse(funil) : null;
+    return { corpo: await comTenant(ctxDe(c), (db) => kanban(db, funilId)) };
+  });
 
   r.post('/api/oportunidades', async (c) => {
     const ctx = ctxDe(c);
@@ -413,6 +477,7 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
       email: camposContato.email,
       titulo: z.string().trim().max(200).optional(),
       valorEstimadoCents: centavos.optional(),
+      etapaId: uuid.nullable().optional(),
     }).strict().parse(c.corpo);
     return {
       status: 201,
@@ -423,6 +488,7 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
           contatoId: contato.id,
           conversaId,
           titulo: d.titulo || `Lead — ${d.nome}`,
+          etapaId: d.etapaId ?? null,
           responsavelId: ctx.usuarioId,
           valorEstimadoCents: d.valorEstimadoCents ?? null,
         });

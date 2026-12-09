@@ -7,14 +7,20 @@ import { definirParametro, useLocal } from '../lib/navegacao.ts';
 import { Avatar, Carregando, Falha, SeloStatus, useAviso, Vazio } from '../componentes/base.tsx';
 import { useApoio } from '../componentes/contexto.tsx';
 import { GavetaOportunidade } from '../componentes/oportunidade.tsx';
+import { ModalEditarFunil, ModalNovoFunil } from '../componentes/funis.tsx';
 
 export function Funil() {
   const avisar = useAviso();
-  const { versao, sinalizarMudanca, sessao } = useApoio();
+  const { versao, sinalizarMudanca, sessao, funis, funil: principal } = useApoio();
   const perm = sessao.permissoes;
   const { busca } = useLocal();
   const aberta = busca.get('op');
-  const carga = useCarga(() => api.get<KanbanDTO>('/api/kanban'), [versao], 15000);
+  // Funil na tela: o da URL (?f=), se ainda existir; senão, o principal.
+  const pedido = busca.get('f');
+  const funilId = funis.some((f) => f.id === pedido) ? pedido! : principal.id;
+  const carga = useCarga(() => api.get<KanbanDTO>(`/api/kanban?funil=${funilId}`), [versao, funilId], 15000);
+  const [criando, setCriando] = useState(false);
+  const [editando, setEditando] = useState(false);
   const [arrastando, setArrastando] = useState<string | null>(null);
   const [alvo, setAlvo] = useState<string | null>(null);
   const [movendo, setMovendo] = useState<string | null>(null);
@@ -41,12 +47,35 @@ export function Funil() {
     }
   }
 
-  if (carga.erro && !carga.dados) return <Falha erro={carga.erro} tentar={() => carga.recarregar()} />;
-  if (!carga.dados) return <Carregando />;
+  const seletor = (
+    <div className="barra-funis">
+      <div className="abas-funis" role="tablist" aria-label="Funis">
+        {funis.map((f) => (
+          <button key={f.id} type="button" role="tab" aria-selected={f.id === funilId}
+            onClick={() => definirParametro('f', f.principal ? null : f.id)}>
+            {f.nome}{f.principal && <span className="estrela" title="Funil principal: lead novo do WhatsApp entra aqui" aria-label="(principal)"> ★</span>}
+          </button>
+        ))}
+      </div>
+      {perm.gerenciarConfig && (
+        <div className="barra-acoes">
+          <button type="button" className="btn btn-pequeno" onClick={() => setEditando(true)}>Editar funil</button>
+          <button type="button" className="btn btn-pequeno" onClick={() => setCriando(true)}>Novo funil</button>
+        </div>
+      )}
+      {criando && <ModalNovoFunil fechar={() => setCriando(false)} aoCriar={(f) => definirParametro('f', f.id)} />}
+      {editando && <ModalEditarFunil funilId={funilId} fechar={() => setEditando(false)} aoApagar={() => definirParametro('f', null)} />}
+    </div>
+  );
+
+  if (carga.erro && !carga.dados) return <div className="funil">{seletor}<Falha erro={carga.erro} tentar={() => carga.recarregar()} /></div>;
+  // Ao trocar de funil, não mostra as colunas do funil anterior enquanto carrega.
+  if (!carga.dados || carga.dados.pipeline.id !== funilId) return <div className="funil">{seletor}<Carregando /></div>;
   const k = carga.dados;
 
   return (
     <div className="funil">
+      {seletor}
       <div className="totais">
         <div className="total">
           <span className="rotulo">Pipeline aberto</span>

@@ -331,6 +331,25 @@ textarea.entrada { resize: vertical; min-height: 72px; }
 /* ─────────────────────────── Funil (Kanban) ─────────────────────────── */
 
 .funil { display: flex; flex-direction: column; height: 100%; }
+/* Vários funis: abas para trocar de funil + editar/criar */
+.barra-funis { display: flex; align-items: flex-end; gap: 10px; padding: 10px 22px 0; border-bottom: 1px solid var(--linha); background: var(--superficie); flex-wrap: wrap; }
+.abas-funis { display: flex; gap: 2px; flex-wrap: wrap; min-width: 0; }
+.abas-funis button { padding: 9px 12px 10px; border: 0; border-bottom: 2px solid transparent; background: none; font: inherit; font-size: 13.5px; font-weight: 600; color: var(--tinta-3); cursor: pointer; white-space: nowrap; }
+.abas-funis button:hover { color: var(--tinta-2); }
+.abas-funis button[aria-selected='true'] { color: var(--azul-forte); border-bottom-color: var(--azul); }
+.abas-funis .estrela { color: #f5a524; }
+.barra-funis .barra-acoes { padding-bottom: 7px; }
+.editar-funil { padding: 16px 20px 20px; display: grid; gap: 16px; }
+.nota-principal { margin: 0; font-size: 13px; color: var(--tinta-2); display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.lista-etapas { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; }
+.lista-etapas li { display: flex; align-items: center; gap: 6px; }
+.lista-etapas .entrada { flex: 1; min-width: 0; }
+.cor-etapa { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+.qtd-etapa { min-width: 26px; text-align: right; font-size: 12.5px; }
+.texto-perigo { color: var(--vermelho); }
+.modal form.nova-etapa { padding: 0; display: flex; gap: 8px; }
+.nova-etapa .entrada { flex: 1; }
+.rodape-separado { justify-content: space-between; border-top: 1px solid var(--linha); padding-top: 14px; }
 .totais { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 18px 22px 0; }
 .total { padding: 14px 16px; background: var(--superficie); border: 1px solid var(--linha); border-radius: var(--r-md); }
 .total .rotulo { display: block; font-size: 12px; }

@@ -15,7 +15,7 @@ type Estado =
   | { tipo: 'carregando' }
   | { tipo: 'fora' }
   | { tipo: 'erro'; erro: ErroApi }
-  | { tipo: 'dentro'; sessao: SessaoDTO; usuarios: UsuarioDTO[]; funil: PipelineDTO };
+  | { tipo: 'dentro'; sessao: SessaoDTO; usuarios: UsuarioDTO[]; funis: PipelineDTO[] };
 
 export function App() {
   const [estado, setEstado] = useState<Estado>({ tipo: 'carregando' });
@@ -23,17 +23,23 @@ export function App() {
 
   const carregar = useCallback(async () => {
     try {
-      const [sessao, usuarios, funil] = await Promise.all([
+      const [sessao, usuarios, funis] = await Promise.all([
         api.get<SessaoDTO>('/api/sessao'),
         api.get<UsuarioDTO[]>('/api/usuarios'),
-        api.get<PipelineDTO>('/api/funil'),
+        api.get<PipelineDTO[]>('/api/funis'),
       ]);
-      setEstado({ tipo: 'dentro', sessao, usuarios, funil });
+      setEstado({ tipo: 'dentro', sessao, usuarios, funis });
       if (location.pathname === '/' || location.pathname === '/entrar') navegar('/caixa', { substituir: true });
     } catch (e) {
       if (e instanceof ErroApi && e.status === 401) setEstado({ tipo: 'fora' });
       else setEstado({ tipo: 'erro', erro: e instanceof ErroApi ? e : new ErroApi(0, { mensagem: String(e) }) });
     }
+  }, []);
+
+  const recarregarFunis = useCallback(async () => {
+    const funis = await api.get<PipelineDTO[]>('/api/funis');
+    setEstado((e) => (e.tipo === 'dentro' ? { ...e, funis } : e));
+    setVersao((v) => v + 1);
   }, []);
 
   useEffect(() => {
@@ -48,7 +54,8 @@ export function App() {
       {estado.tipo === 'fora' && <Login aoEntrar={() => void carregar()} />}
       {estado.tipo === 'dentro' && (
         <ProvedorApoio valor={{
-          sessao: estado.sessao, usuarios: estado.usuarios, funil: estado.funil, versao,
+          sessao: estado.sessao, usuarios: estado.usuarios, versao, recarregarFunis,
+          funis: estado.funis, funil: estado.funis.find((f) => f.principal) ?? estado.funis[0]!,
           sinalizarMudanca: () => setVersao((v) => v + 1),
           sair: async () => { await api.post('/api/sessao/encerrar'); setEstado({ tipo: 'fora' }); navegar('/', { substituir: true }); },
         } satisfies Apoio}>

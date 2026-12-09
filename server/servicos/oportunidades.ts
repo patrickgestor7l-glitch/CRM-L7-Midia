@@ -1,7 +1,7 @@
 import type { Cliente } from '../db/conexao.ts';
 import type { KanbanDTO, OportunidadeDetalheDTO, OportunidadeDTO, StatusComercial } from '../compartilhado/tipos.ts';
 import { ErroHttp, naoEncontrado } from '../http/roteador.ts';
-import { pipelinePadrao } from './funil.ts';
+import { etapaAtiva, obterFunil, pipelinePadrao } from './funil.ts';
 import { historicoOportunidade } from './historico.ts';
 import { paraOportunidade, SELECT_OPORTUNIDADE } from './mapeadores.ts';
 
@@ -26,9 +26,20 @@ export interface NovaOportunidade {
 }
 
 export async function criarOportunidade(c: Cliente, d: NovaOportunidade): Promise<OportunidadeDTO> {
-  const pipeline = await pipelinePadrao(c);
-  const etapaId = d.etapaId ?? pipeline.etapas[0]?.id;
-  if (!etapaId) throw new ErroHttp(409, 'funil_sem_etapas', 'O funil não tem etapas configuradas.');
+  // Com etapa escolhida, a oportunidade nasce no funil dessa etapa; sem, na 1ª etapa do funil principal.
+  let pipelineId: string;
+  let etapaId: string;
+  if (d.etapaId) {
+    const e = await etapaAtiva(c, d.etapaId);
+    pipelineId = e.pipeline_id;
+    etapaId = e.id;
+  } else {
+    const pipeline = await pipelinePadrao(c);
+    const primeira = pipeline.etapas[0]?.id;
+    if (!primeira) throw new ErroHttp(409, 'funil_sem_etapas', 'O funil não tem etapas configuradas.');
+    pipelineId = pipeline.id;
+    etapaId = primeira;
+  }
 
   const contato = await c.query('SELECT id FROM contato WHERE id = $1', [d.contatoId]);
   if (!contato.rows[0]) throw naoEncontrado('Contato não encontrado.');
@@ -47,7 +58,7 @@ export async function criarOportunidade(c: Cliente, d: NovaOportunidade): Promis
     `INSERT INTO oportunidade (empresa_id, contato_id, conversa_id, pipeline_id, etapa_id, titulo,
                                responsavel_id, valor_estimado_cents, ultima_interacao_em)
      VALUES (tenant_atual(), $1, $2, $3, $4, $5, $6, $7, now()) RETURNING id`,
-    [d.contatoId, conversaId, pipeline.id, etapaId, d.titulo.trim(), d.responsavelId ?? null, d.valorEstimadoCents ?? null],
+    [d.contatoId, conversaId, pipelineId, etapaId, d.titulo.trim(), d.responsavelId ?? null, d.valorEstimadoCents ?? null],
   );
   return obterOportunidadeSimples(c, r.rows[0]!.id);
 }
@@ -87,6 +98,20 @@ export async function atualizarOportunidade(c: Cliente, id: string, p: PatchOpor
   if (!linha) throw naoEncontrado('Oportunidade não encontrada.');
 
   const patch: PatchOportunidade = { ...p };
+  let novoPipeline: string | null = null;
+  // Etapa de outro funil: a oportunidade muda de funil junto.
+  if (patch.etapaId !== undefined && patch.etapaId !== linha['etapa_id']) {
+    const e = await etapaAtiva(c, patch.etapaId);
+    if (e.pipeline_id !== linha['pipeline_id']) novoPipeline = e.pipeline_id;
+  }
+  // Reabrir uma oportunidade cuja etapa foi apagada: volta para a 1ª etapa do funil dela.
+  if (patch.statusComercial === 'em_aberto' && patch.etapaId === undefined) {
+    const viva = await c.query('SELECT 1 FROM etapa WHERE id = $1 AND excluida_em IS NULL', [linha['etapa_id']]);
+    if (!viva.rows[0]) {
+      const primeira = (await obterFunil(c, String(linha['pipeline_id']))).etapas[0];
+      if (primeira) patch.etapaId = primeira.id;
+    }
+  }
   const statusFinal = patch.statusComercial ?? (linha['status_comercial'] as StatusComercial);
 
   // Regras de estado com mensagens claras. O banco tem as mesmas regras como
@@ -114,6 +139,10 @@ export async function atualizarOportunidade(c: Cliente, id: string, p: PatchOpor
     params.push(v);
     sets.push(`${coluna} = $${params.length}`);
   }
+  if (novoPipeline) {
+    params.push(novoPipeline);
+    sets.push(`pipeline_id = $${params.length}`);
+  }
   if (sets.length > 0) {
     params.push(id);
     await c.query(`UPDATE oportunidade SET ${sets.join(', ')} WHERE id = $${params.length}`, params);
@@ -121,8 +150,8 @@ export async function atualizarOportunidade(c: Cliente, id: string, p: PatchOpor
   return obterOportunidade(c, id);
 }
 
-export async function kanban(c: Cliente): Promise<KanbanDTO> {
-  const pipeline = await pipelinePadrao(c);
+export async function kanban(c: Cliente, funilId?: string | null): Promise<KanbanDTO> {
+  const pipeline = funilId ? await obterFunil(c, funilId) : await pipelinePadrao(c);
   const abertas = await c.query(
     `${SELECT_OPORTUNIDADE}
       WHERE o.pipeline_id = $1 AND o.status_comercial = 'em_aberto'

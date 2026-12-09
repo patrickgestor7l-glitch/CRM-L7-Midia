@@ -36,20 +36,42 @@ export function useSalvarOportunidade(aoSalvar: (op: OportunidadeDetalheDTO) => 
 }
 
 export function TrilhoEtapas({ etapaId }: { etapaId: string }) {
-  const { funil } = useApoio();
+  const { funis } = useApoio();
+  const funil = funis.find((f) => f.etapas.some((e) => e.id === etapaId));
+  if (!funil) return null;
   const indice = funil.etapas.findIndex((e) => e.id === etapaId);
   return (
-    <div className="trilho-etapas" aria-label={`Etapa ${indice + 1} de ${funil.etapas.length}`}>
+    <div className="trilho-etapas" aria-label={`${funil.nome}: etapa ${indice + 1} de ${funil.etapas.length}`}>
       {funil.etapas.map((e, i) => <span key={e.id} className={i <= indice ? 'feita' : undefined} title={e.nome} />)}
     </div>
   );
 }
 
-export function SeletorEtapa({ id, valor, aoMudar, desabilitado }: { id: string; valor: string; aoMudar: (v: string) => void; desabilitado?: boolean }) {
-  const { funil } = useApoio();
+/** Opções de etapa; com mais de um funil, agrupadas por funil (escolher etapa de outro funil muda o lead de funil). */
+export function OpcoesEtapas() {
+  const { funis } = useApoio();
+  if (funis.length === 1) return <>{funis[0]!.etapas.map((e) => <option key={e.id} value={e.id}>{e.nome}</option>)}</>;
+  return (
+    <>
+      {funis.map((f) => (
+        <optgroup key={f.id} label={f.nome}>
+          {f.etapas.map((e) => <option key={e.id} value={e.id}>{e.nome}</option>)}
+        </optgroup>
+      ))}
+    </>
+  );
+}
+
+export function SeletorEtapa({ id, valor, nomeAtual, aoMudar, desabilitado }: {
+  id: string; valor: string; nomeAtual?: string; aoMudar: (v: string) => void; desabilitado?: boolean;
+}) {
+  const { funis } = useApoio();
+  // Oportunidade fechada numa etapa que foi apagada: mostra o nome antigo, sem deixar escolher de novo.
+  const existe = funis.some((f) => f.etapas.some((e) => e.id === valor));
   return (
     <select id={id} className="entrada" value={valor} disabled={desabilitado} onChange={(e) => aoMudar(e.target.value)}>
-      {funil.etapas.map((e) => <option key={e.id} value={e.id}>{e.nome}</option>)}
+      {!existe && <option value={valor} disabled>{nomeAtual ?? 'Etapa apagada'} (apagada)</option>}
+      <OpcoesEtapas />
     </select>
   );
 }
@@ -204,7 +226,7 @@ export function GavetaOportunidade({ id, fechar, aoMudar }: { id: string; fechar
             </Campo>
             <div className="grade-2">
               <Campo id="op-etapa" rotulo="Etapa do funil">
-                <SeletorEtapa id="op-etapa" valor={op.etapaId} desabilitado={!podeEditar}
+                <SeletorEtapa id="op-etapa" valor={op.etapaId} nomeAtual={op.etapaNome} desabilitado={!podeEditar}
                   aoMudar={(v) => void salvar(op.id, { etapaId: v })} />
               </Campo>
               <Campo id="op-resp" rotulo="Responsável">

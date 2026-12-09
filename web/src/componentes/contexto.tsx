@@ -8,7 +8,12 @@ import type { PipelineDTO, SessaoDTO, UsuarioDTO } from '../../../server/compart
 export interface Apoio {
   sessao: SessaoDTO;
   usuarios: UsuarioDTO[];
+  /** Funil principal (onde entra o lead novo). */
   funil: PipelineDTO;
+  /** Todos os funis, o principal primeiro. */
+  funis: PipelineDTO[];
+  /** Busca de novo os funis depois de criar, renomear ou apagar funil/etapa. */
+  recarregarFunis: () => Promise<void>;
   sair: () => Promise<void>;
   /** Avisa a navegação lateral que algo mudou (ex.: contador de não respondidas). */
   sinalizarMudanca: () => void;

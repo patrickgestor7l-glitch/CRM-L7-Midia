@@ -13,10 +13,11 @@ const txt = (v: unknown): string | null => (v == null ? null : String(v));
 
 export const SELECT_OPORTUNIDADE = `
   SELECT o.*, c.nome AS contato_nome, c.telefone_e164 AS contato_telefone,
-         e.nome AS etapa_nome, u.nome AS responsavel_nome, mp.nome AS motivo_nome
+         e.nome AS etapa_nome, p.nome AS pipeline_nome, u.nome AS responsavel_nome, mp.nome AS motivo_nome
     FROM oportunidade o
     JOIN contato c ON c.id = o.contato_id
     JOIN etapa   e ON e.id = o.etapa_id
+    JOIN pipeline p ON p.id = o.pipeline_id
     LEFT JOIN usuario      u  ON u.id  = o.responsavel_id
     LEFT JOIN motivo_perda mp ON mp.id = o.motivo_perda_id`;
 
@@ -33,6 +34,7 @@ export function paraOportunidade(r: Linha): OportunidadeDTO {
     conversaId: txt(r['conversa_id']),
     anteriorId: txt(r['anterior_id']),
     pipelineId: String(r['pipeline_id']),
+    pipelineNome: String(r['pipeline_nome']),
     etapaId: String(r['etapa_id']),
     etapaNome: String(r['etapa_nome']),
     responsavelId: txt(r['responsavel_id']),
