@@ -8,6 +8,7 @@ import { Avatar, Carregando, Falha, SeloStatus, useAviso, Vazio } from '../compo
 import { useApoio } from '../componentes/contexto.tsx';
 import { GavetaOportunidade } from '../componentes/oportunidade.tsx';
 import { ModalEditarFunil, ModalNovoFunil } from '../componentes/funis.tsx';
+import { quando } from '../componentes/atividades.tsx';
 
 export function Funil() {
   const avisar = useAviso();
@@ -157,7 +158,14 @@ function Cartao({ op, movendo, arrastando, podeMover, aoIniciar, aoTerminar, abr
       aria-label={`${nomeOuTelefone(op.contatoNome, op.contatoTelefone)}, ${op.titulo}. Abrir detalhes`}
       data-oportunidade={op.id}
     >
-      <SeloStatus status={op.statusComercial} />
+      <span className="selos-cartao">
+        <SeloStatus status={op.statusComercial} />
+        {op.statusComercial === 'em_aberto' && (
+          op.atividadeAtrasada ? <span className="selo selo-perdido" title="Tem atividade atrasada">Atrasada</span>
+            : op.proximaAtividadeEm ? <span className="selo selo-agenda" title="Próxima ação">{quando(op.proximaAtividadeEm)}</span>
+              : <span className="selo selo-aguardando" title="Nenhuma atividade agendada">Sem próxima ação</span>
+        )}
+      </span>
       <span className="nome">{nomeOuTelefone(op.contatoNome, op.contatoTelefone)}</span>
       <span className="titulo">{op.titulo}</span>
       <span className="base">

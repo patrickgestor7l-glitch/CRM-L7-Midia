@@ -7,6 +7,7 @@ import { ProvedorApoio, useApoio, type Apoio } from './componentes/contexto.tsx'
 import { ModalNovoLead, ModalSimulador } from './componentes/modais.tsx';
 import { Caixa } from './telas/Caixa.tsx';
 import { Funil } from './telas/Funil.tsx';
+import { Agenda } from './telas/Agenda.tsx';
 import { ContatoDetalhe, Contatos } from './telas/Contatos.tsx';
 import { Login } from './telas/Login.tsx';
 import { Configuracoes } from './telas/Configuracoes.tsx';
@@ -71,20 +72,26 @@ function Casca() {
   const { sessao, sair, versao } = useApoio();
   const [modal, setModal] = useState<'lead' | 'simulador' | null>(null);
   const [pendentes, setPendentes] = useState<number | null>(null);
+  const [agenda, setAgenda] = useState<{ atrasadas: number; hoje: number } | null>(null);
   const [busca, setBusca] = useState('');
 
   useEffect(() => {
     const ler = () => api.get<{ contadores: { nao_respondidas: number } }>('/api/conversas?aba=nao_respondidas')
       .then((r) => setPendentes(r.contadores.nao_respondidas)).catch(() => {});
+    const lerAgenda = () => api.get<{ atrasadas: number; hoje: number }>('/api/atividades/resumo').then(setAgenda).catch(() => {});
     void ler();
+    void lerAgenda();
+    const ta = setInterval(lerAgenda, 60000);
+    window.addEventListener('crm:agenda', lerAgenda);
     const t = setInterval(ler, 10000);
-    return () => clearInterval(t);
+    return () => { clearInterval(t); clearInterval(ta); window.removeEventListener('crm:agenda', lerAgenda); };
   }, [versao]);
 
   const contato = /^\/contatos\/([0-9a-f-]{36})$/.exec(caminho);
   let titulo = 'Caixa de entrada';
   let tela: ReactNode = <Caixa />;
   if (caminho.startsWith('/funil')) { titulo = 'Funil de vendas'; tela = <Funil />; }
+  else if (caminho.startsWith('/agenda')) { titulo = 'Agenda'; tela = <Agenda />; }
   else if (contato) { titulo = 'Contato'; tela = <ContatoDetalhe key={contato[1]} id={contato[1]!} />; }
   else if (caminho.startsWith('/contatos')) { titulo = 'Contatos'; tela = <Contatos />; }
   else if (caminho.startsWith('/configuracoes')) { titulo = 'Configurações'; tela = <Configuracoes />; }
@@ -116,6 +123,10 @@ function Casca() {
         <nav className="nav" aria-label="Principal">
           {link('/caixa', <IconeCaixa />, <>Caixa<span className="nav-resto"> de entrada</span></>, pendentes ? <span className="contador num" aria-label={`${pendentes} não respondidas`}>{pendentes}</span> : null)}
           {link('/funil', <IconeFunil />, 'Funil')}
+          {link('/agenda', <IconeAgenda />, 'Agenda', agenda && agenda.atrasadas + agenda.hoje > 0
+            ? <span className={`contador num${agenda.atrasadas ? '' : ' contador-calmo'}`}
+                aria-label={`${agenda.atrasadas} atrasadas, ${agenda.hoje} para hoje`}>{agenda.atrasadas + agenda.hoje}</span>
+            : null)}
           {link('/contatos', <IconeContatos />, 'Contatos')}
           {sessao.permissoes.gerenciarConfig && link('/configuracoes', <IconeConfig />, <>Config<span className="nav-resto">urações</span></>)}
         </nav>
@@ -170,6 +181,9 @@ const IconeCaixa = () => (
 );
 const IconeFunil = () => (
   <Traco><rect x="3" y="4" width="5" height="16" rx="1.5" /><rect x="10" y="4" width="5" height="11" rx="1.5" /><rect x="17" y="4" width="4" height="7" rx="1.5" /></Traco>
+);
+const IconeAgenda = () => (
+  <Traco><rect x="3.5" y="5" width="17" height="15" rx="2" /><path d="M3.5 10h17M8 3v4M16 3v4" /><path d="m9 15 2 2 4-4" /></Traco>
 );
 const IconeContatos = () => (
   <Traco><path d="M17 19v-1.2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4V19" /><circle cx="10" cy="7" r="3.4" /><path d="M17.5 13.2a3.6 3.6 0 0 1 3.5 3.6V19" /></Traco>

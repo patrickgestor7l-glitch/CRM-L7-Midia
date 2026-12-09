@@ -531,3 +531,42 @@ textarea.entrada { resize: vertical; min-height: 72px; }
 }
 .config-info-linha:last-child { border-bottom: 0; }
 .config-info-linha .rotulo { width: 110px; flex: none; }
+
+/* ───────── Atividades / próxima ação / agenda ───────── */
+.nav .contador.contador-calmo { background: var(--azul); }
+.selos-cartao { display: flex; flex-wrap: wrap; gap: 4px; justify-self: start; margin-bottom: 2px; }
+.cartao .selos-cartao .selo { margin-bottom: 0; }
+.selo-agenda { background: var(--fundo, #f1f5f9); color: var(--tinta-2); border: 1px solid var(--linha); }
+.lista-atividades { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.atividade { border: 1px solid var(--linha); border-radius: var(--r-sm); padding: 10px 12px; background: var(--superficie); display: grid; gap: 8px; }
+.atividade.atrasada { border-color: var(--vermelho); background: var(--vermelho-fundo); }
+.atividade.encerrada { opacity: .75; }
+.atividade.encerrada strong { text-decoration: line-through; text-decoration-color: var(--tinta-3); }
+.atividade-topo { display: flex; gap: 10px; align-items: flex-start; }
+.marca-concluir { width: 18px; height: 18px; margin-top: 2px; flex: none; cursor: pointer; accent-color: var(--verde); }
+.atividade-texto { display: grid; gap: 2px; min-width: 0; font-size: 13.5px; }
+.atividade-quando { font-size: 12px; font-weight: 600; color: var(--tinta-2); display: flex; gap: 6px; align-items: center; }
+.atividade.atrasada .atividade-quando { color: var(--vermelho); }
+.atividade-obs { white-space: pre-wrap; font-size: 12.5px; }
+.atividade-meta { font-size: 12px; }
+.atividade-acoes { display: flex; flex-wrap: wrap; gap: 6px; }
+.link-contato { border: 0; background: none; padding: 0; font: inherit; font-size: 13px; color: var(--azul-forte); text-align: left; cursor: pointer; }
+.link-contato:hover { text-decoration: underline; }
+.oferta-proxima { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 10px; border-radius: var(--r-sm); background: var(--azul-claro); color: var(--azul-forte); font-size: 13px; font-weight: 600; }
+.oferta-proxima span { flex: 1 1 100%; }
+.alerta-aviso { background: var(--ambar-fundo); color: var(--ambar); }
+.sem-acao { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.secao-proxima { display: grid; gap: 10px; }
+.secao-proxima > .btn-fantasma { justify-self: start; }
+.secao-agenda-contato > .secao { padding: 14px 16px; }
+.atalhos-data { display: flex; flex-wrap: wrap; gap: 6px; }
+.linha-data { display: grid; grid-template-columns: 1fr 120px; gap: 8px; }
+.form-atividade .campo { gap: 6px; }
+.barra-agenda { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+.barra-agenda .abas { padding: 0; flex: 1 1 auto; border-bottom: 0; }
+.barra-agenda .abas button { flex: none; padding-left: 14px; padding-right: 14px; }
+.barra-agenda { border-bottom: 1px solid var(--linha); align-items: center; }
+.barra-agenda .abas .contador { margin-left: 6px; min-width: 20px; padding: 0 6px; border-radius: 99px; background: var(--azul-claro); color: var(--azul-forte); font-size: 11px; font-weight: 700; display: inline-block; text-align: center; }
+.barra-agenda .abas .aba-alerta .contador { background: var(--vermelho); color: #fff; }
+.barra-agenda .seletor-quem { width: auto; flex: none; margin-bottom: 6px; }
+.lista-agenda { max-width: 760px; }

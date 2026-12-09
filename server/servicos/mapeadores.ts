@@ -13,11 +13,17 @@ const txt = (v: unknown): string | null => (v == null ? null : String(v));
 
 export const SELECT_OPORTUNIDADE = `
   SELECT o.*, c.nome AS contato_nome, c.telefone_e164 AS contato_telefone,
-         e.nome AS etapa_nome, p.nome AS pipeline_nome, u.nome AS responsavel_nome, mp.nome AS motivo_nome
+         e.nome AS etapa_nome, p.nome AS pipeline_nome, pa.proxima AS proxima_atividade, coalesce(pa.atrasada, false) AS atividade_atrasada, u.nome AS responsavel_nome, mp.nome AS motivo_nome
     FROM oportunidade o
     JOIN contato c ON c.id = o.contato_id
     JOIN etapa   e ON e.id = o.etapa_id
     JOIN pipeline p ON p.id = o.pipeline_id
+    LEFT JOIN LATERAL (
+      SELECT min(a.vence_em) AS proxima, bool_or(a.vence_em < now()) AS atrasada
+        FROM atividade a
+       WHERE a.estado = 'pendente'
+         AND (a.oportunidade_id = o.id OR (a.oportunidade_id IS NULL AND a.contato_id = o.contato_id))
+    ) pa ON true
     LEFT JOIN usuario      u  ON u.id  = o.responsavel_id
     LEFT JOIN motivo_perda mp ON mp.id = o.motivo_perda_id`;
 
@@ -48,6 +54,8 @@ export function paraOportunidade(r: Linha): OportunidadeDTO {
     valorFechadoCents: fechado,
     valorRecebidoCents: recebido,
     saldoEmAbertoCents: status === 'ganho' && fechado != null ? Math.max(fechado - (recebido ?? 0), 0) : null,
+    proximaAtividadeEm: iso(r['proxima_atividade']),
+    atividadeAtrasada: r['atividade_atrasada'] === true,
     dataPrevistaFechamento: txt(r['data_prevista_fechamento']),
     dataVenda: txt(r['data_venda']),
     ultimaInteracaoEm: iso(r['ultima_interacao_em']),

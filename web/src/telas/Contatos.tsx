@@ -7,6 +7,7 @@ import { definirParametro, navegar, useLocal } from '../lib/navegacao.ts';
 import { Campo, Carregando, Falha, Modal, SeloStatus, useAviso, Vazio } from '../componentes/base.tsx';
 import { useApoio } from '../componentes/contexto.tsx';
 import { ModalNovaOportunidade, ModalNovoContato } from '../componentes/modais.tsx';
+import { ProximaAcao } from '../componentes/atividades.tsx';
 import { GavetaOportunidade, Historico, OpcoesEtapas } from '../componentes/oportunidade.tsx';
 
 export function Contatos() {
@@ -409,6 +410,11 @@ export function ContatoDetalhe({ id }: { id: string }) {
               )}
           </section>
         </div>
+
+        <section className="cartao-secao secao-agenda-contato">
+          <ProximaAcao contatoId={c.id} emAberto={c.oportunidades.some((o) => o.statusComercial === 'em_aberto')}
+            aoMudar={() => void carga.recarregar({ silencioso: true })} />
+        </section>
 
         <section className="cartao-secao">
           <header><h2>Histórico do contato</h2></header>

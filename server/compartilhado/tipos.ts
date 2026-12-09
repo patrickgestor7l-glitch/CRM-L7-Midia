@@ -105,6 +105,10 @@ export interface OportunidadeDTO {
   valorRecebidoCents: number | null;
   /** Derivado (RN-FIN-02): fechado − recebido. Nunca editável. */
   saldoEmAbertoCents: number | null;
+  /** Vencimento da próxima atividade pendente (dela ou do contato sem oportunidade ligada). */
+  proximaAtividadeEm: string | null;
+  /** Há atividade pendente com vencimento no passado. */
+  atividadeAtrasada: boolean;
   dataPrevistaFechamento: string | null;
   dataVenda: string | null;
   ultimaInteracaoEm: string | null;
@@ -226,4 +230,39 @@ export interface ErroApiDTO {
   erro: string;
   mensagem: string;
   detalhes?: unknown;
+}
+
+// ───────────────────────── Atividades (próxima ação) ─────────────────────────
+
+export type TipoAtividade = 'retorno' | 'ligacao' | 'reuniao' | 'consulta' | 'visita' | 'proposta' | 'tarefa';
+export type EstadoAtividade = 'pendente' | 'concluida' | 'cancelada';
+export type SituacaoAgendamento = 'confirmado' | 'realizado' | 'cancelado' | 'nao_compareceu';
+
+export interface AtividadeDTO {
+  id: string;
+  contatoId: string;
+  contatoNome: string | null;
+  contatoTelefone: string;
+  conversaId: string | null;
+  oportunidadeId: string | null;
+  oportunidadeTitulo: string | null;
+  tipo: TipoAtividade;
+  titulo: string | null;
+  observacoes: string | null;
+  responsavelId: string | null;
+  responsavelNome: string | null;
+  venceEm: string;
+  duracaoMin: number | null;
+  estado: EstadoAtividade;
+  /** Só em agendamento (consulta, reunião, visita). */
+  situacao: SituacaoAgendamento | null;
+  /** Derivado: pendente com vencimento no passado (RN-ATIV-03). */
+  atrasada: boolean;
+  concluidaEm: string | null;
+  criadoEm: string;
+}
+
+export interface ResumoAgendaDTO {
+  atrasadas: number;
+  hoje: number;
 }

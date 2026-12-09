@@ -14,6 +14,7 @@ import {
   GavetaOportunidade, Resultado, SeletorEtapa, SeletorResponsavel, TrilhoEtapas, useSalvarOportunidade,
 } from '../componentes/oportunidade.tsx';
 import { ModalNovaOportunidade } from '../componentes/modais.tsx';
+import { ProximaAcao } from '../componentes/atividades.tsx';
 
 type Aba = 'nao_respondidas' | 'minhas' | 'todas';
 const ABAS: { id: Aba; nome: string }[] = [
@@ -618,6 +619,9 @@ function PainelLead({ cv, aoMudar }: { cv: ConversaDetalheDTO; aoMudar: () => vo
             onBlur={() => obs !== (contato.observacoes ?? '') && void salvarContato({ observacoes: obs || null })} />
         </Campo>
       </div>
+
+      <ProximaAcao contatoId={contato.id} oportunidadeId={op?.statusComercial === 'em_aberto' ? op.id : null}
+        emAberto={op?.statusComercial === 'em_aberto'} />
 
       {op ? (
         <>

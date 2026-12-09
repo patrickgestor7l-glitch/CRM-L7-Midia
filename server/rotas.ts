@@ -11,6 +11,10 @@ import { ErroHttp, Roteador, type Ctx } from './http/roteador.ts';
 import { autenticar, cookieExpirado, cookieSessao, encerrarSessao } from './auth/sessao.ts';
 import { RateLimiter } from './integracao/uazapi/webhook-auth.ts';
 import {
+  atualizarAtividade, criarAtividade, excluirAtividade, listarAtividades, resumoAgenda, responsavelDaAtividade,
+  type PeriodoAgenda,
+} from './servicos/atividades.ts';
+import {
   atualizarEtapa, atualizarFunil, criarEtapa, criarFunil, excluirEtapa, excluirFunil, listarFunis, listarUsuarios, pipelinePadrao, reordenarEtapas,
 } from './servicos/funil.ts';
 import {
@@ -401,6 +405,89 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
   r.post('/api/contatos/:id/conversa', async (c) => ({
     corpo: { conversaId: await comTenant(ctxDe(c), (db) => abrirConversaDoContato(db, id(c))) },
   }));
+
+  // ───────────────────────── Atividades (próxima ação) ─────────────────────────
+  // Todos veem a agenda. Atendente cria atividade só para si e só altera as dele.
+
+  const tipoAtividade = z.enum(['retorno', 'ligacao', 'reuniao', 'consulta', 'visita', 'proposta', 'tarefa']);
+  const momento = z.string().datetime({ offset: true, message: 'Data e hora inválidas.' });
+  const duracao = z.number().int().min(5).max(1440).nullable().optional();
+
+  async function exigirDonoDaAtividade(ctx: ReturnType<typeof ctxDe>, idAtividade: string) {
+    if ((await obterPapel(ctx)) !== 'atendente') return;
+    const resp = await comTenant(ctx, (db) => responsavelDaAtividade(db, idAtividade));
+    if (resp && resp !== ctx.usuarioId) {
+      throw new ErroHttp(403, 'sem_permissao', 'Atendentes só alteram as próprias atividades.');
+    }
+  }
+
+  r.get('/api/atividades', async (c) => {
+    const ctx = ctxDe(c);
+    const q = c.url.searchParams;
+    const periodo = z.enum(['atrasadas', 'hoje', 'proximas', 'pendentes', 'concluidas']).optional()
+      .parse(q.get('periodo') ?? undefined) as PeriodoAgenda | undefined;
+    const resp = q.get('responsavel');
+    return {
+      corpo: await comTenant(ctx, (db) => listarAtividades(db, {
+        contatoId: q.get('contato') ? uuid.parse(q.get('contato')) : undefined,
+        oportunidadeId: q.get('oportunidade') ? uuid.parse(q.get('oportunidade')) : undefined,
+        responsavelId: resp === 'eu' ? (ctx.usuarioId ?? undefined) : resp && resp !== 'todos' ? uuid.parse(resp) : undefined,
+        periodo,
+      })),
+    };
+  });
+
+  r.get('/api/atividades/resumo', async (c) => {
+    const ctx = ctxDe(c);
+    const todos = c.url.searchParams.get('responsavel') === 'todos';
+    return { corpo: await comTenant(ctx, (db) => resumoAgenda(db, todos ? null : (ctx.usuarioId ?? null))) };
+  });
+
+  r.post('/api/atividades', async (c) => {
+    const ctx = ctxDe(c);
+    const d = z.object({
+      contatoId: uuid,
+      oportunidadeId: uuid.nullable().optional(),
+      tipo: tipoAtividade,
+      titulo: z.string().trim().max(200).nullable().optional(),
+      observacoes: z.string().max(5000).nullable().optional(),
+      responsavelId: uuid.nullable().optional(),
+      venceEm: momento,
+      duracaoMin: duracao,
+    }).strict().parse(c.corpo);
+    const papel = await obterPapel(ctx);
+    if (papel === 'atendente' && d.responsavelId && d.responsavelId !== ctx.usuarioId) {
+      throw new ErroHttp(403, 'sem_permissao', 'Atendentes só criam atividades para si mesmos.');
+    }
+    const responsavelId = d.responsavelId === undefined || papel === 'atendente' ? (ctx.usuarioId ?? null) : d.responsavelId;
+    return { status: 201, corpo: await comTenant(ctx, (db) => criarAtividade(db, { ...d, responsavelId })) };
+  });
+
+  r.patch('/api/atividades/:id', async (c) => {
+    const ctx = ctxDe(c);
+    const d = z.object({
+      tipo: tipoAtividade.optional(),
+      titulo: z.string().trim().max(200).nullable().optional(),
+      observacoes: z.string().max(5000).nullable().optional(),
+      responsavelId: uuid.nullable().optional(),
+      venceEm: momento.optional(),
+      duracaoMin: duracao,
+      estado: z.enum(['pendente', 'concluida', 'cancelada']).optional(),
+      situacao: z.enum(['confirmado', 'realizado', 'cancelado', 'nao_compareceu']).nullable().optional(),
+    }).strict().parse(c.corpo);
+    await exigirDonoDaAtividade(ctx, id(c));
+    if (d.responsavelId !== undefined && d.responsavelId !== ctx.usuarioId && (await obterPapel(ctx)) === 'atendente') {
+      throw new ErroHttp(403, 'sem_permissao', 'Atendentes não passam atividades para outra pessoa.');
+    }
+    return { corpo: await comTenant(ctx, (db) => atualizarAtividade(db, id(c), d)) };
+  });
+
+  r.post('/api/atividades/:id/excluir', async (c) => {
+    const ctx = ctxDe(c);
+    await exigirDonoDaAtividade(ctx, id(c));
+    await comTenant(ctx, (db) => excluirAtividade(db, id(c)));
+    return { status: 204 };
+  });
 
   // ───────────────────────── Oportunidades e Kanban ─────────────────────────
 
