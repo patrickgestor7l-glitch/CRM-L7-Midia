@@ -68,8 +68,10 @@ export async function ingerirEvento(
 
   // Idempotência — primeira checagem barata; a garantia final é a UNIQUE.
   const ja = await c.query<{ id: string; conversa_id: string }>(
-    'SELECT id, conversa_id FROM mensagem WHERE provedor_id = $1',
-    [m.provedorId],
+    // Também casa por provedor_message_id: o provedor ecoa em webhook a mensagem que
+    // NÓS enviamos (já gravada pelo envio), e isso não pode virar uma segunda mensagem.
+    'SELECT id, conversa_id FROM mensagem WHERE provedor_id = $1 OR provedor_message_id = $2 LIMIT 1',
+    [m.provedorId, m.provedorMessageId],
   );
   if (ja.rows[0]) {
     log.info('mensagem duplicada descartada', { correlationId: o.correlationId });

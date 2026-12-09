@@ -25,6 +25,9 @@ import {
   reconectarWhatsApp, removerInstancia, statusWhatsApp,
 } from './servicos/instancias.ts';
 import type { ConfigUazapi } from './servicos/uazapi-client.ts';
+import type { ConfigEvolutionGo } from './integracao/evolution-go/cliente.ts';
+import type { ConfigEvolutionApi } from './integracao/evolution-api/cliente.ts';
+import { algumProvedorConfigurado, type ConfigProvedores, type Provedor } from './servicos/provedores.ts';
 
 export interface OpcoesRotas {
   cookieSeguro: boolean;
@@ -36,6 +39,12 @@ export interface OpcoesRotas {
   chaveMestra?: Buffer;
   /** Configuração da Uazapi (serverUrl + adminToken). Opcional se não usar self-service. */
   uazapi?: ConfigUazapi;
+  /** Configuração da Evolution Go (serverUrl + apiKey global). Opcional; alternativa à Uazapi. */
+  evolutionGo?: ConfigEvolutionGo;
+  /** Configuração da Evolution API v2 (serverUrl + chave global). Opcional; alternativa às outras. */
+  evolutionApi?: ConfigEvolutionApi;
+  /** Provedor das NOVAS conexões quando os dois estão configurados. */
+  provedorPadrao?: Provedor;
 }
 
 const uuid = z.string().uuid();
@@ -85,6 +94,11 @@ function derivarPermissoes(papel: Papel): PermissoesDTO {
 
 export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
   const limiteLogin = new RateLimiter(10);
+
+  /** Provedores de WhatsApp configurados — lido a cada uso (a config pode ser injetada em runtime nos testes). */
+  function provedoresAtuais(): ConfigProvedores {
+    return { uazapi: o.uazapi, evolutionGo: o.evolutionGo, evolutionApi: o.evolutionApi, padrao: o.provedorPadrao };
+  }
 
   // ───────────────────────── Sessão ─────────────────────────
 
@@ -159,7 +173,7 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
   r.post('/api/conversas/:id/mensagens', async (c) => {
     const ctx = ctxDe(c);
     const d = z.object({ texto: z.string().trim().min(1, 'Escreva a mensagem.').max(4000), notaInterna: z.boolean() }).strict().parse(c.corpo);
-    const envioRealHabilitado = Boolean(o.uazapi && o.chaveMestra);
+    const envioRealHabilitado = Boolean(algumProvedorConfigurado(provedoresAtuais()) && o.chaveMestra);
     const resultado = await comTenant(ctx, (db) => registrarMensagem(db, id(c), d, ctx.usuarioId!, { envioRealHabilitado }));
     // Fora da transação: a linha pendente já está commitada quando o worker a busca.
     if (resultado.enfileirada) cutucarEnvio();
@@ -321,18 +335,21 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
 
   // ───────────────────────── WhatsApp Self-Service ─────────────────────────
 
-  /** Helper para exigir configurações da Uazapi e chave mestra. */
-  function exigirUazapi(): { cfg: ConfigUazapi; chaveMestra: Buffer; baseUrl: string } {
-    if (!o.uazapi) throw new ErroHttp(500, 'configuracao_ausente', 'UAZAPI_SERVER_URL não configurada no servidor.');
+  /** Helper para exigir ao menos um provedor de WhatsApp, a chave mestra e a URL base. */
+  function exigirProvedores(): { cfg: ConfigProvedores; chaveMestra: Buffer; baseUrl: string } {
+    const cfg = provedoresAtuais();
+    if (!algumProvedorConfigurado(cfg)) {
+      throw new ErroHttp(500, 'configuracao_ausente', 'Nenhum provedor de WhatsApp configurado (UAZAPI_SERVER_URL, EVOLUTION_GO_SERVER_URL ou EVOLUTION_API_SERVER_URL).');
+    }
     if (!o.chaveMestra) throw new ErroHttp(500, 'configuracao_ausente', 'MASTER_KEY_BASE64 não configurada no servidor.');
     if (!o.baseUrl) throw new ErroHttp(500, 'configuracao_ausente', 'BASE_URL não configurada no servidor.');
-    return { cfg: o.uazapi, chaveMestra: o.chaveMestra, baseUrl: o.baseUrl };
+    return { cfg, chaveMestra: o.chaveMestra, baseUrl: o.baseUrl };
   }
 
   r.post('/api/whatsapp/conectar', async (c) => {
     const ctx = ctxDe(c);
     exigirAdmin(await obterPapel(ctx), 'conectar o WhatsApp');
-    const { cfg, chaveMestra, baseUrl } = exigirUazapi();
+    const { cfg, chaveMestra, baseUrl } = exigirProvedores();
 
     const d = z.object({
       nome: z.string().trim().min(1, 'Informe o nome da instância.').max(200),
@@ -346,7 +363,7 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
 
   r.get('/api/whatsapp/status', async (c) => {
     const ctx = ctxDe(c);
-    const cfg = o.uazapi ?? null;
+    const cfg = provedoresAtuais();
     return {
       corpo: await comTenant(ctx, (db) => statusWhatsApp(db, cfg, o.chaveMestra)),
     };
@@ -355,7 +372,7 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
   r.post('/api/whatsapp/reconectar', async (c) => {
     const ctx = ctxDe(c);
     exigirAdmin(await obterPapel(ctx), 'reconectar o WhatsApp');
-    const { cfg, chaveMestra } = exigirUazapi();
+    const { cfg, chaveMestra } = exigirProvedores();
 
     return {
       corpo: await comTenant(ctx, (db) => reconectarWhatsApp(db, cfg, chaveMestra)),
@@ -365,7 +382,7 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
   r.post('/api/whatsapp/desconectar', async (c) => {
     const ctx = ctxDe(c);
     exigirAdmin(await obterPapel(ctx), 'desconectar o WhatsApp');
-    const { cfg, chaveMestra } = exigirUazapi();
+    const { cfg, chaveMestra } = exigirProvedores();
 
     return {
       status: 204,

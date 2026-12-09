@@ -21,7 +21,7 @@ export interface BancoTeste {
 }
 
 export async function criarBancoTeste(nome: string): Promise<BancoTeste> {
-  silenciarLogs(true);
+  silenciarLogs(process.env.DEBUG_TESTES !== "1");
   const base = process.env['TEST_ADMIN_URL'];
   const senha = process.env['TEST_APP_PASSWORD'];
   if (!base || !senha) throw new Error('Rode via `npm run test:integracao` (TEST_ADMIN_URL ausente).');
@@ -64,6 +64,9 @@ export interface ApiTeste {
   /** Opções capturadas por referência — mutar injecta config em runtime. */
   opcoes: {
     uazapi?: { serverUrl: string; adminToken: string };
+    evolutionGo?: { serverUrl: string; apiKey: string };
+    evolutionApi?: { serverUrl: string; apiKey: string };
+    provedorPadrao?: 'uazapi' | 'evolution_go' | 'evolution_api';
     chaveMestra?: Buffer;
     baseUrl: string;
   };
@@ -93,6 +96,9 @@ export async function subirApi(b: BancoTeste): Promise<ApiTeste> {
     chaveMestra: CHAVE_MESTRA_TESTE,
     baseUrl: '', // será preenchido logo após listen
     uazapi: undefined as { serverUrl: string; adminToken: string } | undefined,
+    evolutionGo: undefined as { serverUrl: string; apiKey: string } | undefined,
+    evolutionApi: undefined as { serverUrl: string; apiKey: string } | undefined,
+    provedorPadrao: undefined as 'uazapi' | 'evolution_go' | 'evolution_api' | undefined,
   };
   const app = criarApp(opcoes);
   await new Promise<void>((r) => app.listen(0, r));

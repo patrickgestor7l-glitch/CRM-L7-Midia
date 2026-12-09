@@ -105,7 +105,7 @@ describe('envio real — canal conectado', () => {
     assert.equal(r.corpo.status, 'Queued', 'nasce na fila como Queued');
 
     const antes = await chamadasSendText;
-    const res = await despacharPendentes(api.opcoes.uazapi!, CHAVE_MESTRA_TESTE);
+    const res = await despacharPendentes({ uazapi: api.opcoes.uazapi! }, CHAVE_MESTRA_TESTE);
     assert.equal(res.enviados, 1, `esperava 1 enviado: ${JSON.stringify(res)}`);
     assert.equal(chamadasSendText, antes + 1, 'Uazapi /send/text chamado uma vez');
 
@@ -126,7 +126,7 @@ describe('envio real — canal conectado', () => {
     const r = await aurora.post(`/api/conversas/${conversaId}/mensagens`, { texto: 'Vai falhar', notaInterna: false });
     assert.equal(r.status, 201);
 
-    const res = await despacharPendentes(api.opcoes.uazapi!, CHAVE_MESTRA_TESTE);
+    const res = await despacharPendentes({ uazapi: api.opcoes.uazapi! }, CHAVE_MESTRA_TESTE);
     assert.equal(res.enviados, 0);
     assert.equal(res.reagendados, 1, `esperava 1 reagendado: ${JSON.stringify(res)}`);
 
@@ -141,7 +141,7 @@ describe('envio real — canal conectado', () => {
     // Religa o mock e confirma que a retentativa (forçada) entrega de fato.
     falharProximoEnvio = false;
     await b.admin.query(`UPDATE mensagem SET envio_proxima_em = now() WHERE conversa_id = $1`, [conversaId]);
-    const res2 = await despacharPendentes(api.opcoes.uazapi!, CHAVE_MESTRA_TESTE);
+    const res2 = await despacharPendentes({ uazapi: api.opcoes.uazapi! }, CHAVE_MESTRA_TESTE);
     assert.equal(res2.enviados, 1, 'retentativa entrega');
   });
 });
@@ -156,7 +156,7 @@ describe('envio simulado — canal NÃO conectado', () => {
     assert.equal(r.corpo.simulada, true, 'canal desconectado → resposta simulada');
 
     const antes = chamadasSendText;
-    const res = await despacharPendentes(api.opcoes.uazapi!, CHAVE_MESTRA_TESTE);
+    const res = await despacharPendentes({ uazapi: api.opcoes.uazapi! }, CHAVE_MESTRA_TESTE);
     assert.equal(res.enviados, 0, 'nada a despachar: não entrou na outbox');
     assert.equal(chamadasSendText, antes, 'Uazapi não é chamada para simulada');
 

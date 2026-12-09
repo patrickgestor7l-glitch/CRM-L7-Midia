@@ -19,11 +19,14 @@ import { semTenant, comTenant, type Cliente } from '../db/conexao.ts';
 import { decifrarCredencial } from '../lib/crypto.ts';
 import { log } from '../lib/logger.ts';
 import { ehEstadoConhecido } from '../integracao/uazapi/status.ts';
-import { enviarTextoUazapi, ErroUazapi, type ConfigUazapi } from './uazapi-client.ts';
+import { ErroUazapi } from './uazapi-client.ts';
+import { ErroEvolutionGo } from '../integracao/evolution-go/cliente.ts';
+import { ErroEvolutionApi } from '../integracao/evolution-api/cliente.ts';
+import { enviarTextoProvedor, ehProvedorReal, provedorConfigurado, type ConfigProvedores } from './provedores.ts';
 
 const MAX_TENTATIVAS = 5;
 const LOTE_PADRAO = 5;
-/** ~8 msg/s: abaixo do teto de 10 req/s por instância da Uazapi. */
+/** ~8 msg/s: abaixo do teto de 10 req/s por instância da Uazapi (a Evolution Go não tem teto documentado; mantemos o mesmo ritmo). */
 const PAUSA_ENTRE_ENVIOS_MS = 120;
 const TRAVADO_APOS_MIN = 2;
 
@@ -38,6 +41,8 @@ function proximaTentativaEm(tentativas: number): Date {
 /** Erro curto e sem segredos para gravar em envio_erro. */
 function descreverErro(e: unknown): string {
   if (e instanceof ErroUazapi) return `Uazapi ${e.endpoint}: HTTP ${e.statusCode}`;
+  if (e instanceof ErroEvolutionGo) return `Evolution Go ${e.endpoint}: HTTP ${e.statusCode}`;
+  if (e instanceof ErroEvolutionApi) return `Evolution API ${e.endpoint}: HTTP ${e.statusCode}`;
   return `erro inesperado: ${(e as Error).message?.slice(0, 120) ?? 'desconhecido'}`;
 }
 
@@ -49,7 +54,7 @@ export interface ResultadoDespacho {
 
 /** Despacha um lote de pendentes. Exportado para os testes chamarem direto. */
 export async function despacharPendentes(
-  cfg: ConfigUazapi,
+  cfgs: ConfigProvedores,
   chaveMestra: Buffer,
   lote = LOTE_PADRAO,
 ): Promise<ResultadoDespacho> {
@@ -63,7 +68,7 @@ export async function despacharPendentes(
   for (const linha of reivindicadas.rows) {
     const desfecho = await comTenant(
       { empresaId: linha.empresa_id, usuarioId: null },
-      (db) => processarMensagem(db, linha.id, cfg, chaveMestra),
+      (db) => processarMensagem(db, linha.id, cfgs, chaveMestra),
     ).catch((e) => {
       log.error('envio: falha inesperada ao processar', { erro: (e as Error).message });
       return 'erro' as const;
@@ -79,7 +84,7 @@ export async function despacharPendentes(
 async function processarMensagem(
   db: Cliente,
   mensagemId: string,
-  cfg: ConfigUazapi,
+  cfgs: ConfigProvedores,
   chaveMestra: Buffer,
 ): Promise<'enviado' | 'falha' | 'reagendado'> {
   const q = await db.query<{
@@ -87,12 +92,13 @@ async function processarMensagem(
     envio_tentativas: number;
     telefone_e164: string;
     token_cifrado: string | null;
+    provedor_instancia_id: string;
     status_conexao: string | null;
     estado: string;
     provedor: string;
   }>(
     `SELECT m.texto, m.envio_tentativas, ct.telefone_e164,
-            i.token_cifrado, i.status_conexao, i.estado, i.provedor
+            i.token_cifrado, i.provedor_instancia_id, i.status_conexao, i.estado, i.provedor
        FROM mensagem m
        JOIN conversa cv ON cv.id = m.conversa_id
        JOIN contato ct ON ct.id = cv.contato_id
@@ -104,16 +110,20 @@ async function processarMensagem(
   if (!linha) return 'falha'; // sumiu (empresa isolada / apagada)
 
   const conectada =
-    linha.provedor === 'uazapi' && linha.estado === 'ativa' && linha.status_conexao === 'conectado';
+    ehProvedorReal(linha.provedor) && linha.estado === 'ativa' && linha.status_conexao === 'conectado';
   if (!conectada || !linha.token_cifrado) {
     await marcarFalha(db, mensagemId, 'instância não está conectada');
+    return 'falha';
+  }
+  if (!ehProvedorReal(linha.provedor) || !provedorConfigurado(cfgs, linha.provedor)) {
+    await marcarFalha(db, mensagemId, `provedor ${linha.provedor} não configurado no servidor`);
     return 'falha';
   }
 
   const numero = linha.telefone_e164.replace(/^\+/, '');
   try {
     const token = decifrarCredencial(linha.token_cifrado, chaveMestra);
-    const resp = await enviarTextoUazapi(cfg.serverUrl, token, { numero, texto: linha.texto ?? '' });
+    const resp = await enviarTextoProvedor(linha.provedor, cfgs, { token, provedorInstanciaId: linha.provedor_instancia_id }, { numero, texto: linha.texto ?? '' });
     const estado = resp.status && ehEstadoConhecido(resp.status) ? resp.status : 'Sent';
     await db.query(
       `UPDATE mensagem
@@ -156,13 +166,13 @@ async function marcarFalha(db: Cliente, mensagemId: string, erro: string, tentat
 
 let timer: ReturnType<typeof setTimeout> | null = null;
 let rodando = false;
-let configAtual: { cfg: ConfigUazapi; chaveMestra: Buffer; intervaloMs: number } | null = null;
+let configAtual: { cfgs: ConfigProvedores; chaveMestra: Buffer; intervaloMs: number } | null = null;
 
 async function ciclo(): Promise<void> {
   if (!configAtual || rodando) return;
   rodando = true;
   try {
-    await despacharPendentes(configAtual.cfg, configAtual.chaveMestra);
+    await despacharPendentes(configAtual.cfgs, configAtual.chaveMestra);
   } catch (e) {
     log.error('envio: ciclo falhou', { erro: (e as Error).message });
   } finally {
@@ -179,8 +189,8 @@ function agendar(atrasoMs: number): void {
 }
 
 /** Inicia o worker. Idempotente: uma segunda chamada reconfigura. */
-export function iniciarWorkerEnvio(cfg: ConfigUazapi, chaveMestra: Buffer, intervaloMs = 2000): void {
-  configAtual = { cfg, chaveMestra, intervaloMs };
+export function iniciarWorkerEnvio(cfgs: ConfigProvedores, chaveMestra: Buffer, intervaloMs = 2000): void {
+  configAtual = { cfgs, chaveMestra, intervaloMs };
   agendar(intervaloMs);
   log.info('worker de envio iniciado', { intervaloMs });
 }

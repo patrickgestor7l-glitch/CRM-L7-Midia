@@ -87,6 +87,10 @@ export interface EntradaAuth {
   segredo: string;
   corpoBytes: number;
   corpoTexto: string;
+  /** Como extrair o token do corpo. Padrão: campo `token` (Uazapi). */
+  extrairToken?: (payload: Record<string, unknown>, headers: Record<string, string | string[] | undefined>) => string | null;
+  /** Cabeçalhos da requisição (para provedores que autenticam por cabeçalho). */
+  cabecalhos?: Record<string, string | string[] | undefined>;
   buscarInstancia: (id: string) => Instancia | null;
 }
 
@@ -130,7 +134,8 @@ export function autenticarWebhook(e: EntradaAuth, o: OpcoesAuth): ResultadoAuth 
   }
 
   // Camada 4 — token do corpo, em tempo constante.
-  const tokenCorpo = payload['token'];
+  const bruto = e.extrairToken ? e.extrairToken(payload, e.cabecalhos ?? {}) : payload['token'];
+  const tokenCorpo = bruto;
   if (typeof tokenCorpo !== 'string' || tokenCorpo.length === 0) {
     return { ok: false, status: 403, motivo: 'token_ausente' };
   }

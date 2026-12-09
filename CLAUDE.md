@@ -22,6 +22,18 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
 - **Núcleo funcional completo**: caixa de entrada, Kanban, contatos,
   oportunidades, histórico, tudo gravando em PostgreSQL real com RLS
   (isolamento por empresa garantido pelo banco, não pela aplicação).
+- **Três provedores de WhatsApp, à escolha (10/12/2026):** Evolution API v2
+  (uso atual — já roda no Portainer do Patrick em
+  `atendente.agencial7midia.com.br`), Evolution Go e Uazapi (mantida pronta, em
+  segundo plano). Escolha por `WHATSAPP_PROVEDOR` (`evolution_api` |
+  `evolution_go` | `uazapi`); cada instância guarda o próprio `provedor` no
+  banco. Código: `server/servicos/provedores.ts` (despacho),
+  `server/integracao/evolution-api/` e `evolution-go/` (cliente + tradutor de
+  webhook para o formato interno). **Evolution API e Evolution Go foram
+  testadas só com mock baseado no código-fonte delas — nunca contra uma
+  instância real.** Atenção: Evolution API ≠ Evolution Go (produtos e APIs
+  diferentes). A Evolution API autentica o webhook por cabeçalho `x-crm-token`
+  (configurado na criação da instância), não pelo corpo.
 - **WhatsApp real (envio E recebimento) está implementado e testado** —
   não é só o self-service de conectar/desconectar: a mensagem que o
   atendente manda pela caixa de entrada **sai de verdade** pelo WhatsApp
@@ -41,7 +53,7 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
   foram preservados, então restyle se faz lá, sem mexer nas telas. **A
   hachura que marca o que é simulado é trava de honestidade do produto:
   não remova.** Proposta aprovada pelo Patrick antes de aplicar.
-- **101 testes de integração contra Postgres real, 0 falhas; 60
+- **119 testes de integração contra Postgres real, 0 falhas; 78
   unitários; 12/12 no e2e.** Rode `npm run verificar` antes de
   considerar qualquer entrega terminada. Dois bugs que faziam a
   verificação mentir já foram corrigidos (09/12/2026): o `spawn` do
@@ -156,14 +168,14 @@ npm run demo             # roda local, Postgres embutido, dados de demo
 npm run demo:reset       # idem, zerando os dados
 npm run typecheck        # tsc --noEmit (backend + frontend)
 npm run test:unit        # testes unitários
-npm run test:integracao  # 101 testes contra Postgres real — rode sempre
+npm run test:integracao  # 119 testes contra Postgres real — rode sempre
 npm run test:e2e         # roteiro no Chromium
 npm run verificar        # typecheck + test + e2e — rode antes de entregar
 ```
 
 ### Antes de qualquer entrega
 1. `npm run typecheck` limpo.
-2. `npm run test:integracao` verde (101 testes hoje — se você adicionar
+2. `npm run test:integracao` verde (119 testes hoje — se você adicionar
    funcionalidade, adicione teste; se o número cair, pare e investigue).
 3. Se mudou frontend: `npx vite build web --emptyOutDir` sem erro.
 4. Revisar `git diff` antes de commitar — nenhum `.env`, nenhum token.

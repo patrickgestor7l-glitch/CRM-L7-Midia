@@ -11,18 +11,15 @@
  *   - Webhook secret aleatório, gravado apenas como hash.
  *   - Nenhum segredo aparece em log, resposta de erro ou listagem.
  */
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { Cliente } from '../db/conexao.ts';
 import { cifrarCredencial, decifrarCredencial, hashSegredo } from '../lib/crypto.ts';
 import { ErroHttp, naoEncontrado } from '../http/roteador.ts';
 import {
-  conectarInstanciaUazapi,
-  configurarWebhookUazapi,
-  criarInstanciaUazapi,
-  desconectarInstanciaUazapi,
-  statusInstanciaUazapi,
-  type ConfigUazapi,
-} from './uazapi-client.ts';
+  conectarProvedor, criarInstanciaProvedor, desconectarProvedor, ehProvedorReal,
+  mapearStatusUazapi, provedorConfigurado, provedorParaNovasConexoes, statusProvedor,
+  type ConfigProvedores, type Provedor,
+} from './provedores.ts';
 
 export interface InstanciaDTO {
   id: string;
@@ -62,7 +59,7 @@ export async function listarInstancias(c: Cliente): Promise<InstanciaDTO[]> {
     `SELECT id, nome, provedor, provedor_instancia_id, numero, estado,
             status_conexao, jid, webhook_configurado, criado_em
        FROM instancia_whatsapp
-      WHERE provedor = 'uazapi'
+      WHERE provedor IN ('uazapi', 'evolution_go', 'evolution_api')
       ORDER BY criado_em DESC`,
   );
   return r.rows.map(paraDTO);
@@ -75,64 +72,93 @@ async function obterInstanciaAtiva(c: Cliente): Promise<Record<string, unknown> 
             status_conexao, jid, webhook_configurado, criado_em,
             token_cifrado, token_hash, webhook_segredo_hash
        FROM instancia_whatsapp
-      WHERE provedor = 'uazapi' AND estado = 'ativa'
+      WHERE provedor IN ('uazapi', 'evolution_go', 'evolution_api') AND estado = 'ativa'
       ORDER BY criado_em DESC LIMIT 1`,
   );
   return r.rows[0] ?? null;
 }
 
+/** Credenciais da instância ativa, prontas para chamar o provedor dela. */
+function credenciaisDaInstancia(inst: Record<string, unknown>, cfgs: ConfigProvedores, chaveMestra: Buffer) {
+  const provedor = String(inst['provedor']);
+  if (!ehProvedorReal(provedor) || !provedorConfigurado(cfgs, provedor)) {
+    throw new ErroHttp(500, 'configuracao_ausente', `O provedor "${provedor}" desta instância não está configurado no servidor.`);
+  }
+  const tokenCifrado = inst['token_cifrado'] as string | null;
+  if (!tokenCifrado) throw new ErroHttp(500, 'token_ausente', 'Token da instância não encontrado.');
+  return {
+    provedor: provedor as Provedor,
+    provedorInstanciaId: String(inst['provedor_instancia_id']),
+    token: decifrarCredencial(tokenCifrado, chaveMestra),
+  };
+}
+
+function urlDoWebhook(baseUrl: string, instanciaId: string, segredo: string): string {
+  return `${baseUrl.replace(/\/$/, '')}/webhooks/whatsapp/${instanciaId}/${segredo}`;
+}
+
 /**
- * Fluxo principal: cria uma instância na Uazapi, grava no banco,
- * inicia conexão (gera QR code) e configura o webhook.
+ * Fluxo principal: cria uma instância no provedor escolhido (Uazapi ou
+ * Evolution Go), grava no banco, registra o webhook e inicia a conexão (QR code).
  *
  * Retorna o QR code para o frontend exibir.
  */
 export async function conectarWhatsApp(
   c: Cliente,
   d: { nome: string },
-  cfg: ConfigUazapi,
+  cfgs: ConfigProvedores,
   baseUrl: string,
   chaveMestra: Buffer,
 ): Promise<ConexaoDTO & InstanciaDTO> {
+  const provedor = provedorParaNovasConexoes(cfgs);
+  if (!provedor) {
+    throw new ErroHttp(500, 'configuracao_ausente', 'Nenhum provedor de WhatsApp configurado no servidor (Uazapi, Evolution Go ou Evolution API).');
+  }
+
   // Verificar se já existe instância ativa
   const existente = await obterInstanciaAtiva(c);
   if (existente) {
     throw new ErroHttp(409, 'instancia_ja_existe', 'Já existe uma instância WhatsApp ativa. Desconecte-a antes de criar outra.');
   }
 
-  // 1. Criar instância na Uazapi
-  const criada = await criarInstanciaUazapi(cfg, d.nome);
+  // O id da instância e o segredo da URL do webhook nascem ANTES de falar com o
+  // provedor: a Evolution API recebe a URL do webhook já na criação.
+  const instanciaId = randomUUID();
+  const webhookSegredo = randomBytes(24).toString('base64url');
+  const webhookUrl = urlDoWebhook(baseUrl, instanciaId, webhookSegredo);
+
+  // 1. Criar instância no provedor
+  const criada = await criarInstanciaProvedor(provedor, cfgs, d.nome, webhookUrl);
 
   // 2. Gravar no banco
-  const webhookSegredo = randomBytes(24).toString('base64url');
   const webhookSegredoHash = hashSegredo(webhookSegredo);
   const tokenHash = hashSegredo(criada.token);
   const tokenCifrado = cifrarCredencial(criada.token, chaveMestra);
 
   const r = await c.query<Record<string, unknown>>(
     `INSERT INTO instancia_whatsapp
-       (empresa_id, provedor, provedor_instancia_id, nome, estado, status_conexao,
+       (id, empresa_id, provedor, provedor_instancia_id, nome, estado, status_conexao,
         token_hash, webhook_segredo_hash, token_cifrado)
-     VALUES (tenant_atual(), 'uazapi', $1, $2, 'ativa', 'conectando',
-             $3, $4, $5)
+     VALUES ($1, tenant_atual(), $2, $3, $4, 'ativa', 'conectando',
+             $5, $6, $7)
      RETURNING id, nome, provedor, provedor_instancia_id, numero, estado,
                status_conexao, jid, webhook_configurado, criado_em`,
-    [criada.instance.id, d.nome, tokenHash, webhookSegredoHash, tokenCifrado],
+    [instanciaId, provedor, criada.provedorInstanciaId, d.nome, tokenHash, webhookSegredoHash, tokenCifrado],
   );
   const instancia = paraDTO(r.rows[0]!);
 
-  // 3. Configurar webhook na Uazapi (antes do connect, para não perder eventos)
-  const webhookUrl = `${baseUrl.replace(/\/$/, '')}/webhooks/whatsapp/${instancia.id}/${webhookSegredo}`;
-  await configurarWebhookUazapi(cfg, criada.token, webhookUrl);
+  // 3. Webhook (Uazapi / Evolution Go) + conexão (gera o QR code). O webhook é
+  //    registrado antes de conectar para não perder eventos.
+  const qrcode = await conectarProvedor(provedor, cfgs, {
+    token: criada.token,
+    provedorInstanciaId: criada.provedorInstanciaId,
+    webhookUrl,
+  });
   await c.query(
     `UPDATE instancia_whatsapp SET webhook_configurado = true WHERE id = $1`,
     [instancia.id],
   );
   instancia.webhookConfigurado = true;
-
-  // 4. Iniciar conexão (gera QR code)
-  const conexao = await conectarInstanciaUazapi(cfg, criada.token);
-  const qrcode = conexao.instance.qrcode ?? null;
 
   return { ...instancia, qrcode, statusConexao: 'conectando' };
 }
@@ -142,67 +168,56 @@ export async function conectarWhatsApp(
  */
 export async function reconectarWhatsApp(
   c: Cliente,
-  cfg: ConfigUazapi,
+  cfgs: ConfigProvedores,
   chaveMestra: Buffer,
 ): Promise<ConexaoDTO> {
   const inst = await obterInstanciaAtiva(c);
   if (!inst) throw naoEncontrado('Nenhuma instância WhatsApp ativa.');
 
-  const tokenCifrado = inst['token_cifrado'] as string | null;
-  if (!tokenCifrado) throw new ErroHttp(500, 'token_ausente', 'Token da instância não encontrado.');
-
-  const token = decifrarCredencial(tokenCifrado, chaveMestra);
+  const cred = credenciaisDaInstancia(inst, cfgs, chaveMestra);
 
   await c.query(
     `UPDATE instancia_whatsapp SET status_conexao = 'conectando' WHERE id = $1`,
     [inst['id']],
   );
 
-  const conexao = await conectarInstanciaUazapi(cfg, token);
-  return {
-    qrcode: conexao.instance.qrcode ?? null,
-    statusConexao: 'conectando',
-  };
+  const qrcode = await conectarProvedor(cred.provedor, cfgs, cred);
+  return { qrcode, statusConexao: 'conectando' };
 }
 
 /**
  * Consulta o status atual da conexão.
- * Se houver instância ativa, também consulta a Uazapi para sincronizar o estado.
+ * Se houver instância ativa, também consulta o provedor para sincronizar o estado.
  */
 export async function statusWhatsApp(
   c: Cliente,
-  cfg: ConfigUazapi | null,
+  cfgs: ConfigProvedores | null,
   chaveMestra: Buffer | undefined,
 ): Promise<InstanciaDTO | null> {
   const inst = await obterInstanciaAtiva(c);
   if (!inst) return null;
 
-  // Se temos as credenciais, sincronizar com a Uazapi
-  if (cfg && chaveMestra) {
-    const tokenCifrado = inst['token_cifrado'] as string | null;
-    if (tokenCifrado) {
-      try {
-        const token = decifrarCredencial(tokenCifrado, chaveMestra);
-        const status = await statusInstanciaUazapi(cfg, token);
+  // Se temos as credenciais, sincronizar com o provedor
+  if (cfgs && chaveMestra) {
+    try {
+      const cred = credenciaisDaInstancia(inst, cfgs, chaveMestra);
+      const st = await statusProvedor(cred.provedor, cfgs, cred);
+      // Evolution Go não informa o número no status: preserva o já conhecido.
+      const numero = st.numero ?? (inst['numero'] as string | null) ?? null;
+      const jid = st.jid ?? (inst['jid'] as string | null) ?? null;
 
-        // Mapear status da Uazapi para nosso modelo
-        const statusConexao = mapearStatus(status.instance.status);
-        const jid = status.jid ? JSON.stringify(status.jid) : null;
-        const numero = status.instance.owner ?? null;
-
-        await c.query(
-          `UPDATE instancia_whatsapp
-              SET status_conexao = $1, jid = $2, numero = $3
-            WHERE id = $4`,
-          [statusConexao, jid, numero, inst['id']],
-        );
-        inst['status_conexao'] = statusConexao;
-        inst['jid'] = jid;
-        inst['numero'] = numero;
-      } catch {
-        // Se falhar a consulta (ex: instância deletada na Uazapi),
-        // retorna o status local sem atualizar.
-      }
+      await c.query(
+        `UPDATE instancia_whatsapp
+            SET status_conexao = $1, jid = $2, numero = $3
+          WHERE id = $4`,
+        [st.status, jid, numero, inst['id']],
+      );
+      inst['status_conexao'] = st.status;
+      inst['jid'] = jid;
+      inst['numero'] = numero;
+    } catch {
+      // Se falhar a consulta (ex: instância apagada no provedor),
+      // retorna o status local sem atualizar.
     }
   }
 
@@ -214,20 +229,17 @@ export async function statusWhatsApp(
  */
 export async function desconectarWhatsApp(
   c: Cliente,
-  cfg: ConfigUazapi,
+  cfgs: ConfigProvedores,
   chaveMestra: Buffer,
 ): Promise<void> {
   const inst = await obterInstanciaAtiva(c);
   if (!inst) throw naoEncontrado('Nenhuma instância WhatsApp ativa.');
 
-  const tokenCifrado = inst['token_cifrado'] as string | null;
-  if (tokenCifrado) {
-    try {
-      const token = decifrarCredencial(tokenCifrado, chaveMestra);
-      await desconectarInstanciaUazapi(cfg, token);
-    } catch {
-      // Se falhar na Uazapi, desconectamos localmente mesmo assim.
-    }
+  try {
+    const cred = credenciaisDaInstancia(inst, cfgs, chaveMestra);
+    await desconectarProvedor(cred.provedor, cfgs, cred);
+  } catch {
+    // Se falhar no provedor, desconectamos localmente mesmo assim.
   }
 
   await c.query(
@@ -248,7 +260,7 @@ export async function atualizarStatusConexao(
   jid?: string | null,
   numero?: string | null,
 ): Promise<void> {
-  const statusConexao = mapearStatus(statusUazapi);
+  const statusConexao = mapearStatusUazapi(statusUazapi);
   await c.query(
     `UPDATE instancia_whatsapp
         SET status_conexao = $1,
@@ -257,16 +269,6 @@ export async function atualizarStatusConexao(
       WHERE id = $4`,
     [statusConexao, jid ?? null, numero ?? null, instanciaId],
   );
-}
-
-function mapearStatus(statusUazapi: string): string {
-  switch (statusUazapi) {
-    case 'connected': return 'conectado';
-    case 'connecting': return 'conectando';
-    case 'disconnected': return 'desconectado';
-    case 'hibernated': return 'hibernado';
-    default: return 'desconectado';
-  }
 }
 
 // ─── Funções legadas (mantidas para compatibilidade dos testes existentes) ───

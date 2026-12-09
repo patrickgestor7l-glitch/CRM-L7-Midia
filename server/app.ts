@@ -12,8 +12,12 @@ import {
 import { COOKIE_SESSAO, validarSessao } from './auth/sessao.ts';
 import { registrarRotas, type OpcoesRotas } from './rotas.ts';
 import { autenticarWebhook, RateLimiter, type Instancia } from './integracao/uazapi/webhook-auth.ts';
+import { ehProvedorReal } from './servicos/provedores.ts';
 import { ingerirEvento } from './servicos/ingestao.ts';
 import { atualizarStatusConexao } from './servicos/instancias.ts';
+import { tokenDoCorpoEvolutionGo, traduzirEventoEvolutionGo } from './integracao/evolution-go/traduzir.ts';
+import { traduzirEventoEvolutionApi } from './integracao/evolution-api/traduzir.ts';
+import { CABECALHO_TOKEN_WEBHOOK } from './integracao/evolution-api/cliente.ts';
 import { log } from './lib/logger.ts';
 
 export interface OpcoesApp extends OpcoesRotas {
@@ -98,12 +102,22 @@ export function criarApp(o: OpcoesApp) {
           'SELECT * FROM resolver_instancia($1)', [instanciaId]),
       );
       const l = r.rows[0];
-      if (l && l.provedor === 'uazapi' && l.token_hash && l.webhook_segredo_hash) {
+      if (l && ehProvedorReal(l.provedor) && l.token_hash && l.webhook_segredo_hash) {
         instancia = { id: instanciaId, empresaId: l.empresa_id, provedor: l.provedor, tokenHash: l.token_hash, webhookSegredoHash: l.webhook_segredo_hash };
       }
     }
     const auth = autenticarWebhook(
-      { instanciaId, segredo, corpoBytes: Buffer.byteLength(texto), corpoTexto: texto, buscarInstancia: () => instancia },
+      {
+        instanciaId, segredo, corpoBytes: Buffer.byteLength(texto), corpoTexto: texto, buscarInstancia: () => instancia,
+        // A Evolution Go manda o token da instância em `instanceToken`; a Uazapi em `token`.
+        // A Evolution API manda o token no cabeçalho `x-crm-token` (configurado na criação).
+        cabecalhos: req.headers,
+        extrairToken: instancia?.provedor === 'evolution_go'
+          ? tokenDoCorpoEvolutionGo
+          : instancia?.provedor === 'evolution_api'
+            ? (_p, h) => { const v = h[CABECALHO_TOKEN_WEBHOOK]; return typeof v === 'string' && v ? v : null; }
+            : undefined,
+      },
       // O rate limit já foi aplicado acima, antes da consulta ao banco.
       { maxBodyBytes: maxBody, rateLimiter: new RateLimiter(Number.MAX_SAFE_INTEGER) },
     );
@@ -112,8 +126,17 @@ export function criarApp(o: OpcoesApp) {
       return responderJson(res, auth.status, { erro: auth.motivo });
     }
     responderJson(res, 200, { ok: true }); // RN-ARQ-07: 200 antes de processar
-    const payload = auth.payload;
     const inst = auth.instancia;
+    // Provedor traduzido para o formato interno (e sem o token da instância).
+    let payload = auth.payload;
+    if (inst.provedor === 'evolution_go' || inst.provedor === 'evolution_api') {
+      const t = inst.provedor === 'evolution_go' ? traduzirEventoEvolutionGo(payload) : traduzirEventoEvolutionApi(payload);
+      if (t.tipo === 'ignorado') {
+        log.info('webhook de provedor ignorado', { correlationId, motivo: t.motivo });
+        return;
+      }
+      payload = t.payload;
+    }
     setImmediate(() => {
       const eventType = typeof payload['EventType'] === 'string' ? payload['EventType'] : null;
 

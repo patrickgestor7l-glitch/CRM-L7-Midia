@@ -29,7 +29,7 @@ function bool(v: unknown): boolean {
  * Também remove o `token` da instância: o provedor o envia no corpo, e ele não
  * tem por que ser persistido numa tabela de diagnóstico.
  */
-const CHAVES_A_REMOVER = new Set(['token', 'text', 'caption', 'body', 'transcription']);
+const CHAVES_A_REMOVER = new Set(['token', 'instancetoken', 'apikey', 'text', 'caption', 'body', 'transcription']);
 
 export function sanitizarPayload(payload: unknown, profundidade = 0): unknown {
   if (profundidade > 12) return '[DEPTH]';

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Cliente } from '../db/conexao.ts';
 import type { ConversaDetalheDTO, ConversaResumoDTO, MensagemDTO } from '../compartilhado/tipos.ts';
 import { naoEncontrado } from '../http/roteador.ts';
+import { ehProvedorReal } from './provedores.ts';
 import { paraContato, paraMensagem, paraOportunidade, iso, SELECT_OPORTUNIDADE } from './mapeadores.ts';
 
 export type Aba = 'nao_respondidas' | 'minhas' | 'todas';
@@ -9,7 +10,7 @@ export type Aba = 'nao_respondidas' | 'minhas' | 'todas';
 const SELECT_CONVERSA = `
   SELECT cv.*, ct.nome AS contato_nome, ct.telefone_e164 AS contato_telefone,
          u.nome AS responsavel_nome, i.nome AS canal_nome, i.provedor AS canal_provedor,
-         (i.provedor = 'uazapi' AND i.estado = 'ativa' AND i.status_conexao = 'conectado') AS canal_conectado,
+         (i.provedor IN ('uazapi', 'evolution_go', 'evolution_api') AND i.estado = 'ativa' AND i.status_conexao = 'conectado') AS canal_conectado,
          ult.texto AS previa, ult.simulada AS previa_simulada
     FROM conversa cv
     JOIN contato ct ON ct.id = cv.contato_id
@@ -167,7 +168,7 @@ export async function registrarMensagem(
   const info = cv.rows[0];
 
   const canalConectado =
-    info.provedor === 'uazapi' && info.estado === 'ativa' && info.status_conexao === 'conectado';
+    ehProvedorReal(info.provedor) && info.estado === 'ativa' && info.status_conexao === 'conectado';
   const envioReal = !d.notaInterna && opcoes.envioRealHabilitado && canalConectado;
   const simulada = !d.notaInterna && !envioReal;
 

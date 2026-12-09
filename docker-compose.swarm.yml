@@ -56,6 +56,15 @@ services:
       BASE_URL: ${BASE_URL}
       UAZAPI_SERVER_URL: ${UAZAPI_SERVER_URL}
       UAZAPI_ADMIN_TOKEN: ${UAZAPI_ADMIN_TOKEN}
+      # Evolution API v2 (alternativa à Uazapi) e Evolution Go. Preencha só o que for usar.
+      EVOLUTION_API_SERVER_URL: ${EVOLUTION_API_SERVER_URL:-}
+      EVOLUTION_API_KEY: ${EVOLUTION_API_KEY:-}
+      # Evolution Go.
+      EVOLUTION_GO_SERVER_URL: ${EVOLUTION_GO_SERVER_URL:-}
+      EVOLUTION_GO_API_KEY: ${EVOLUTION_GO_API_KEY:-}
+      # Qual provedor usar nas NOVAS conexões: uazapi | evolution_go | evolution_api.
+      # Vazio = o único que estiver configurado (Uazapi primeiro, se ambos).
+      WHATSAPP_PROVEDOR: ${WHATSAPP_PROVEDOR:-}
       NOME_EMPRESA: ${NOME_EMPRESA}
       ADMIN_NOME: ${ADMIN_NOME}
       ADMIN_EMAIL: ${ADMIN_EMAIL}

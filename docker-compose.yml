@@ -42,6 +42,12 @@ services:
       # Uazapi
       UAZAPI_SERVER_URL: ${UAZAPI_SERVER_URL}
       UAZAPI_ADMIN_TOKEN: ${UAZAPI_ADMIN_TOKEN}
+      # Evolution API v2 e Evolution Go (alternativas à Uazapi)
+      EVOLUTION_API_SERVER_URL: ${EVOLUTION_API_SERVER_URL:-}
+      EVOLUTION_API_KEY: ${EVOLUTION_API_KEY:-}
+      EVOLUTION_GO_SERVER_URL: ${EVOLUTION_GO_SERVER_URL:-}
+      EVOLUTION_GO_API_KEY: ${EVOLUTION_GO_API_KEY:-}
+      WHATSAPP_PROVEDOR: ${WHATSAPP_PROVEDOR:-}
       # Empresa + admin criados no primeiro boot (idempotente).
       NOME_EMPRESA: ${NOME_EMPRESA}
       ADMIN_NOME: ${ADMIN_NOME}

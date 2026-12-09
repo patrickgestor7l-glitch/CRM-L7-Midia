@@ -1,0 +1,168 @@
+/**
+ * Cliente HTTP da Evolution API v2 (https://github.com/EvolutionAPI/evolution-api,
+ * imagem `evoapicloud/evolution-api`) — o produto "tradicional", diferente da
+ * Evolution Go.
+ *
+ * Escrito a partir do CÓDIGO-FONTE (controllers, routers e DTOs). Pontos que importam:
+ *   - Duas chaves no header `apikey`: a GLOBAL (AUTHENTICATION_API_KEY — criar,
+ *     apagar, listar) e o TOKEN da instância (conectar, estado, enviar). O token é
+ *     escolhido por nós na criação.
+ *   - As rotas levam o NOME da instância no caminho (não um id). Por isso o nome
+ *     é o que guardamos como `provedor_instancia_id`; é único no servidor todo.
+ *   - O webhook é configurado já na criação. Como o corpo do webhook só traz o
+ *     token da instância se EXPOSE_IN_FETCH_INSTANCES estiver ligado (config do
+ *     servidor, que não controlamos), mandamos um cabeçalho próprio
+ *     (`x-crm-token`) na configuração do webhook e autenticamos por ele.
+ *
+ * Stateless e só no backend: o frontend nunca fala com a Evolution API, e
+ * nenhum token aparece em log ou mensagem de erro.
+ */
+import { log } from '../../lib/logger.ts';
+
+export interface ConfigEvolutionApi {
+  serverUrl: string;   // ex.: https://atendente.agencial7midia.com.br
+  apiKey: string;      // AUTHENTICATION_API_KEY do servidor (chave GLOBAL)
+}
+
+/** Cabeçalho que a Evolution API repete em cada webhook, com o token da instância. */
+export const CABECALHO_TOKEN_WEBHOOK = 'x-crm-token';
+
+/** Eventos assinados: mensagens novas, recibos/estado das mensagens e conexão. */
+export const EVENTOS_ASSINADOS = ['MESSAGES_UPSERT', 'MESSAGES_UPDATE', 'CONNECTION_UPDATE'] as const;
+
+export class ErroEvolutionApi extends Error {
+  readonly statusCode: number;
+  readonly endpoint: string;
+  constructor(statusCode: number, endpoint: string, mensagem: string) {
+    super(`EvolutionApi ${endpoint}: ${statusCode} — ${mensagem}`);
+    this.name = 'ErroEvolutionApi';
+    this.statusCode = statusCode;
+    this.endpoint = endpoint;
+  }
+}
+
+type Dados = Record<string, unknown> | unknown[];
+
+async function chamar(
+  cfg: ConfigEvolutionApi,
+  caminho: string,
+  metodo: 'GET' | 'POST' | 'DELETE',
+  apikey: string,
+  corpo?: unknown,
+): Promise<Dados> {
+  const url = `${cfg.serverUrl.replace(/\/$/, '')}${caminho}`;
+  const opts: RequestInit = {
+    method: metodo,
+    headers: { apikey, 'Content-Type': 'application/json' },
+  };
+  if (corpo !== undefined) opts.body = JSON.stringify(corpo);
+
+  let resp: Response;
+  try {
+    resp = await fetch(url, opts);
+  } catch (e) {
+    throw new ErroEvolutionApi(0, caminho.split('?')[0]!, `Erro de rede: ${(e as Error).message}`);
+  }
+  const texto = await resp.text().catch(() => '');
+  const endpoint = caminho.split('?')[0]!;
+  if (!resp.ok) {
+    log.warn('evolution-api: chamada falhou', { endpoint, status: resp.status });
+    throw new ErroEvolutionApi(resp.status, endpoint, texto.slice(0, 300));
+  }
+  if (!texto) return {};
+  try {
+    return JSON.parse(texto) as Dados;
+  } catch {
+    throw new ErroEvolutionApi(resp.status, endpoint, 'resposta não é JSON');
+  }
+}
+
+const obj = (v: unknown): Record<string, unknown> | null =>
+  v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+const texto = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 ? v : null);
+const enc = encodeURIComponent;
+
+/** Cria a instância (chave GLOBAL) já com o webhook do CRM configurado. */
+export async function criarInstanciaEvolutionApi(
+  cfg: ConfigEvolutionApi,
+  p: { name: string; token: string; webhookUrl: string },
+): Promise<void> {
+  await chamar(cfg, '/instance/create', 'POST', cfg.apiKey, {
+    instanceName: p.name,
+    token: p.token,
+    integration: 'WHATSAPP-BAILEYS',
+    qrcode: false,
+    // O CRM atende conversa individual: ignora grupos e não mexe em presença/leitura.
+    groupsIgnore: true,
+    rejectCall: false,
+    alwaysOnline: false,
+    readMessages: false,
+    readStatus: false,
+    syncFullHistory: false,
+    webhook: {
+      url: p.webhookUrl,
+      byEvents: false,
+      base64: false,
+      headers: { [CABECALHO_TOKEN_WEBHOOK]: p.token },
+      events: [...EVENTOS_ASSINADOS],
+    },
+  });
+}
+
+/**
+ * Inicia a sessão e lê o QR code (imagem). A Evolution API gera o QR de forma
+ * assíncrona (a rota espera ~2 s); tentamos poucas vezes e devolvemos null se
+ * ainda não saiu — a tela oferece "Gerar novo QR".
+ */
+export async function obterQrEvolutionApi(
+  cfg: ConfigEvolutionApi,
+  name: string,
+  token: string,
+  tentativas = 3,
+  pausaMs = 1500,
+): Promise<string | null> {
+  for (let i = 0; i < tentativas; i++) {
+    try {
+      const r = obj(await chamar(cfg, `/instance/connect/${enc(name)}`, 'GET', token));
+      const base64 = texto(r?.['base64']) ?? texto(obj(r?.['qrcode'])?.['base64']);
+      if (base64?.startsWith('data:image')) return base64;
+    } catch (e) {
+      if (!(e instanceof ErroEvolutionApi) || e.statusCode === 401 || e.statusCode === 403) throw e;
+    }
+    if (i < tentativas - 1) await new Promise((r) => setTimeout(r, pausaMs));
+  }
+  return null;
+}
+
+/** Estado da sessão: 'open' | 'connecting' | 'close' | 'refused' (ou null se desconhecido). */
+export async function estadoEvolutionApi(cfg: ConfigEvolutionApi, name: string, token: string): Promise<string | null> {
+  const r = obj(await chamar(cfg, `/instance/connectionState/${enc(name)}`, 'GET', token));
+  return texto(obj(r?.['instance'])?.['state']);
+}
+
+/** Número (só dígitos) do WhatsApp pareado, via rota administrativa. */
+export async function numeroEvolutionApi(cfg: ConfigEvolutionApi, name: string): Promise<string | null> {
+  const r = await chamar(cfg, `/instance/fetchInstances?instanceName=${enc(name)}`, 'GET', cfg.apiKey);
+  const item = obj(Array.isArray(r) ? r[0] : r);
+  const jid = texto(item?.['ownerJid']) ?? texto(item?.['number']);
+  if (!jid) return null;
+  const digitos = (jid.split('@')[0] ?? '').split(':')[0] ?? '';
+  return /^\d{8,15}$/.test(digitos) ? digitos : null;
+}
+
+/** Apaga a instância (a própria Evolution API faz o logout do aparelho antes). */
+export async function removerEvolutionApi(cfg: ConfigEvolutionApi, name: string): Promise<void> {
+  await chamar(cfg, `/instance/delete/${enc(name)}`, 'DELETE', cfg.apiKey);
+}
+
+/** Envia texto pela instância (token da instância). `numero` = só dígitos E.164. */
+export async function enviarTextoEvolutionApi(
+  cfg: ConfigEvolutionApi,
+  name: string,
+  token: string,
+  p: { numero: string; texto: string },
+): Promise<{ messageid?: string }> {
+  const r = obj(await chamar(cfg, `/message/sendText/${enc(name)}`, 'POST', token, { number: p.numero, text: p.texto }));
+  const id = texto(obj(r?.['key'])?.['id']);
+  return { messageid: id ?? undefined };
+}

@@ -26,13 +26,32 @@ export async function iniciarServidor(o: { porta?: number; databaseUrl?: string 
   const chaveMestra = chaveMestraB64 ? carregarChaveMestra(chaveMestraB64) : undefined;
   const baseUrl = env('BASE_URL');
 
-  // Uazapi: configuração opcional. Se ausente, o fluxo self-service retorna 500
-  // com mensagem clara — a API legada de cadastro manual continua funcionando.
+  // Uazapi: configuração opcional. Se nenhum provedor estiver configurado, o fluxo
+  // self-service retorna 500 com mensagem clara — a API legada de cadastro manual continua funcionando.
   const uazapiServerUrl = env('UAZAPI_SERVER_URL');
   const uazapiAdminToken = env('UAZAPI_ADMIN_TOKEN');
   const uazapi = uazapiServerUrl && uazapiAdminToken
     ? { serverUrl: uazapiServerUrl, adminToken: uazapiAdminToken }
     : undefined;
+
+  // Evolution Go e Evolution API: alternativas opcionais à Uazapi. Quando mais de um
+  // está configurado, WHATSAPP_PROVEDOR escolhe qual usar nas NOVAS conexões
+  // (instâncias já criadas continuam no provedor delas).
+  const evoUrl = env('EVOLUTION_GO_SERVER_URL');
+  const evoKey = env('EVOLUTION_GO_API_KEY');
+  const evolutionGo = evoUrl && evoKey ? { serverUrl: evoUrl, apiKey: evoKey } : undefined;
+  const evoApiUrl = env('EVOLUTION_API_SERVER_URL');
+  const evoApiKey = env('EVOLUTION_API_KEY');
+  const evolutionApi = evoApiUrl && evoApiKey ? { serverUrl: evoApiUrl, apiKey: evoApiKey } : undefined;
+  const escolhido = env('WHATSAPP_PROVEDOR');
+  const configurados = { uazapi, evolution_go: evolutionGo, evolution_api: evolutionApi } as const;
+  if (escolhido && !(escolhido in configurados)) {
+    throw new Error('WHATSAPP_PROVEDOR deve ser "uazapi", "evolution_go" ou "evolution_api".');
+  }
+  if (escolhido && !configurados[escolhido as keyof typeof configurados]) {
+    throw new Error(`WHATSAPP_PROVEDOR=${escolhido} exige as variáveis de conexão desse provedor (veja .env.example).`);
+  }
+  const provedorPadrao = escolhido as 'uazapi' | 'evolution_go' | 'evolution_api' | undefined || undefined;
 
   const app = criarApp({
     pastaWeb: existsSync(pastaWeb) ? pastaWeb : null,
@@ -41,16 +60,20 @@ export async function iniciarServidor(o: { porta?: number; databaseUrl?: string 
     chaveMestra,
     baseUrl,
     uazapi,
+    evolutionGo,
+    evolutionApi,
+    provedorPadrao,
   });
-  // Worker de envio real: só liga quando há Uazapi + chave mestra configuradas.
+  // Worker de envio real: só liga quando há algum provedor + chave mestra configurados.
   // Sem isso, o CRM continua funcionando em modo simulado (nada sai pelo WhatsApp).
-  if (uazapi && chaveMestra) {
-    iniciarWorkerEnvio(uazapi, chaveMestra);
+  const envioReal = Boolean((uazapi || evolutionGo || evolutionApi) && chaveMestra);
+  if (envioReal && chaveMestra) {
+    iniciarWorkerEnvio({ uazapi, evolutionGo, evolutionApi, padrao: provedorPadrao }, chaveMestra);
   }
 
   const porta = o.porta ?? envInt('PORT', 3000);
   await new Promise<void>((r) => app.listen(porta, r));
-  log.info('CRM no ar', { porta, frontend: existsSync(pastaWeb), simulador: !ehProducao(), envioReal: Boolean(uazapi && chaveMestra) });
+  log.info('CRM no ar', { porta, frontend: existsSync(pastaWeb), simulador: !ehProducao(), envioReal, provedores: Object.entries(configurados).filter(([, v]) => v).map(([k]) => k) });
   return app;
 }
 
