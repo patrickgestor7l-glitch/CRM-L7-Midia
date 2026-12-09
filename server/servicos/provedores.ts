@@ -19,8 +19,9 @@ import {
   obterQrEvolutionGo, removerEvolutionGo, statusEvolutionGo, type ConfigEvolutionGo,
 } from '../integracao/evolution-go/cliente.ts';
 import {
-  criarInstanciaEvolutionApi, enviarTextoEvolutionApi, estadoEvolutionApi, numeroEvolutionApi,
-  obterQrEvolutionApi, removerEvolutionApi, type ConfigEvolutionApi,
+  baixarMidiaEvolutionApi, criarInstanciaEvolutionApi, enviarMidiaEvolutionApi, enviarTextoEvolutionApi,
+  estadoEvolutionApi, fotoPerfilEvolutionApi, numeroEvolutionApi, obterQrEvolutionApi, removerEvolutionApi,
+  type ArquivoBaixado, type ConfigEvolutionApi, type RefMidiaEvolutionApi, type TipoMidiaEnvio,
 } from '../integracao/evolution-api/cliente.ts';
 
 export type Provedor = 'uazapi' | 'evolution_go' | 'evolution_api';
@@ -123,6 +124,26 @@ export async function conectarProvedor(
   }
 }
 
+/**
+ * QR code ATUAL de uma conexão em andamento, sem reiniciar o pareamento. O QR do
+ * WhatsApp troca a cada poucos segundos; a tela chama isto periodicamente.
+ */
+export async function qrAtualProvedor(
+  p: Provedor, c: ConfigProvedores, i: { token: string; provedorInstanciaId: string },
+): Promise<string | null> {
+  switch (p) {
+    case 'uazapi': {
+      const r = await conectarInstanciaUazapi(c.uazapi!, i.token);
+      return r.instance.qrcode ?? null;
+    }
+    case 'evolution_go':
+      return obterQrEvolutionGo(c.evolutionGo!, i.token, 1);
+    case 'evolution_api':
+      // Com a sessão em "connecting", a Evolution API devolve o QR vigente sem reiniciar.
+      return obterQrEvolutionApi(c.evolutionApi!, i.provedorInstanciaId, i.token, 1);
+  }
+}
+
 export async function statusProvedor(
   p: Provedor, c: ConfigProvedores, i: { token: string; provedorInstanciaId: string },
 ): Promise<{ status: StatusConexao; jid: string | null; numero: string | null }> {
@@ -180,6 +201,44 @@ export async function enviarTextoProvedor(
       return { messageid: r.messageid, status: 'Sent' };
     }
   }
+}
+
+// ───────────────────────── Mídia e foto de perfil ─────────────────────────
+// Por enquanto só a Evolution API (o provedor em uso). Nos outros, a mensagem de
+// mídia aparece no painel com o aviso de que o arquivo não pode ser aberto por aqui.
+
+export class RecursoNaoSuportado extends Error {
+  constructor(recurso: string, p: Provedor) {
+    super(`${recurso} ainda não disponível no provedor ${p}`);
+    this.name = 'RecursoNaoSuportado';
+  }
+}
+
+export function suportaMidia(p: Provedor): boolean {
+  return p === 'evolution_api';
+}
+
+export async function baixarMidiaProvedor(
+  p: Provedor, c: ConfigProvedores, i: { token: string; provedorInstanciaId: string }, ref: Record<string, unknown>,
+): Promise<ArquivoBaixado> {
+  if (p !== 'evolution_api') throw new RecursoNaoSuportado('Abrir mídia', p);
+  return baixarMidiaEvolutionApi(c.evolutionApi!, i.provedorInstanciaId, i.token, ref as unknown as RefMidiaEvolutionApi);
+}
+
+export async function fotoPerfilProvedor(
+  p: Provedor, c: ConfigProvedores, i: { token: string; provedorInstanciaId: string }, numero: string,
+): Promise<string | null> {
+  if (p !== 'evolution_api') return null;
+  return fotoPerfilEvolutionApi(c.evolutionApi!, i.provedorInstanciaId, i.token, numero);
+}
+
+export async function enviarMidiaProvedor(
+  p: Provedor, c: ConfigProvedores, i: { token: string; provedorInstanciaId: string },
+  m: { numero: string; tipo: TipoMidiaEnvio; dados: Buffer; mime: string; nome: string | null; legenda: string | null },
+): Promise<{ messageid?: string; ref: Record<string, unknown> | null }> {
+  if (p !== 'evolution_api') throw new RecursoNaoSuportado('Enviar arquivo', p);
+  const r = await enviarMidiaEvolutionApi(c.evolutionApi!, i.provedorInstanciaId, i.token, m);
+  return { messageid: r.messageid, ref: r.ref as unknown as Record<string, unknown> | null };
 }
 
 /** Vocabulário da Uazapi (e dos eventos já traduzidos) → vocabulário do CRM. */

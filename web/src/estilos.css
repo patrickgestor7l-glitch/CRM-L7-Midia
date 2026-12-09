@@ -185,6 +185,9 @@ textarea.entrada { resize: vertical; min-height: 72px; }
 .selo-aberto { background: var(--azul-claro); color: var(--azul-forte); }
 .avatar { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--azul-claro); color: var(--azul-forte); font-size: 10.5px; font-weight: 700; flex: none; }
 .avatar-vazio { background: var(--superficie-2); color: var(--tinta-3); border: 1px dashed var(--linha-forte); }
+.avatar-g { width: 36px; height: 36px; font-size: 12.5px; }
+.avatar-foto { position: relative; overflow: hidden; }
+.avatar-foto img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
 
 /* ─────────────────────────── Caixa de entrada ─────────────────────────── */
 
@@ -201,7 +204,7 @@ textarea.entrada { resize: vertical; min-height: 72px; }
 .lista-conversas .busca { padding: 11px 12px; border-bottom: 1px solid var(--linha); }
 .itens { overflow: auto; flex: 1; }
 .item-conversa {
-  display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; width: 100%;
+  display: grid; grid-template-columns: auto 1fr auto; gap: 2px 8px; width: 100%;
   padding: 12px 14px; border: 0; border-bottom: 1px solid var(--linha-fraca); background: none;
   text-align: left; cursor: pointer;
 }
@@ -209,18 +212,21 @@ textarea.entrada { resize: vertical; min-height: 72px; }
 .item-conversa[aria-current='true'] { background: var(--azul-claro); box-shadow: inset 3px 0 0 var(--azul); }
 .item-conversa .nome { font-weight: 650; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .item-conversa .quando { font-size: 11.5px; color: var(--tinta-3); }
-.item-conversa .previa { grid-column: 1 / -1; font-size: 12.5px; color: var(--tinta-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.item-conversa .meta { grid-column: 1 / -1; display: flex; gap: 5px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
+.item-conversa > .avatar { grid-row: 1 / span 3; align-self: start; margin-top: 1px; }
+.item-conversa .previa { grid-column: 2 / -1; font-size: 12.5px; color: var(--tinta-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item-conversa .meta { grid-column: 2 / -1; display: flex; gap: 5px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
+.item-conversa .meta:empty { display: none; }
+.thread-topo .quem strong .selo { font-size: 11px; vertical-align: 1px; margin-left: 4px; }
 .item-conversa.aguardando .nome::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: #f79009; vertical-align: 1px; }
 
 .thread { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--superficie-2); }
-.thread-topo { display: flex; align-items: center; gap: 11px; padding: 11px 18px; background: var(--superficie); border-bottom: 1px solid var(--linha); min-height: 60px; }
-.thread-topo .quem { min-width: 0; flex: 1; }
+.thread-topo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 11px; padding: 11px 18px; background: var(--superficie); border-bottom: 1px solid var(--linha); min-height: 60px; }
+.thread-topo .quem { min-width: 150px; flex: 1; }
 .thread-topo .quem strong, .thread-topo .quem span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .seletor-compacto { width: auto; max-width: 168px; }
 .thread-topo .quem strong { display: block; font-size: 14.5px; font-weight: 650; }
 .thread-topo .quem span { font-size: 12px; color: var(--tinta-3); }
-.thread-topo .controles { margin-left: auto; display: flex; gap: 8px; align-items: center; flex: none; }
+.thread-topo .controles { margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; align-items: center; }
 .voltar { display: none; }
 
 .mensagens { flex: 1; overflow: auto; padding: 18px 20px; display: flex; flex-direction: column; gap: 9px; }
@@ -239,6 +245,33 @@ textarea.entrada { resize: vertical; min-height: 72px; }
 .balao .rodape .selo { font-size: 10.5px; padding: 0 7px; }
 .balao.nota .rodape { justify-content: flex-start; color: var(--tinta-3); }
 .balao .rodape .status-entrega { font-size: 11px; color: inherit; }
+/* Tiques no padrão do WhatsApp: encaixados; azuis quando a mensagem foi lida. */
+.balao .rodape .tiques { display: inline-flex; align-items: center; color: #8696a0; margin-left: -3px; }
+.balao .rodape .tiques.lida { color: #53bdeb; }
+.balao .rodape .baixar { color: inherit; text-decoration: underline; }
+.balao.com-midia { padding: 5px 5px 6px; }
+.balao.com-midia .texto, .balao.com-midia .rodape { padding: 0 7px; }
+.balao.com-midia .texto { margin-top: 5px; }
+.midia-imagem { display: block; line-height: 0; }
+.midia-imagem img { display: block; max-width: 100%; width: 300px; max-height: 340px; object-fit: cover; border-radius: calc(var(--r-lg) - 4px); background: #e7ebf0 center / cover no-repeat; min-height: 120px; }
+.midia-imagem.figurinha img { width: 140px; min-height: 0; object-fit: contain; background: none; }
+.midia-audio { display: block; width: 280px; max-width: 100%; height: 40px; }
+.midia-video { display: block; width: 320px; max-width: 100%; max-height: 360px; border-radius: calc(var(--r-lg) - 4px); background: #000; }
+.midia-doc { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--r-md); background: rgb(0 0 0 / 0.04); color: var(--tinta); text-decoration: none; min-width: 220px; }
+.midia-doc:hover { background: rgb(0 0 0 / 0.07); }
+.midia-doc-icone { font-size: 22px; }
+.midia-doc-nome { flex: 1; font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.midia-indisponivel { display: flex; align-items: center; gap: 10px; padding: 8px 10px; font-size: 12.5px; color: var(--tinta-2); }
+.midia-mini { width: 54px; height: 54px; object-fit: cover; border-radius: var(--r-md); flex: none; }
+
+/* Linha do tempo do funil dentro da conversa: discreta, centralizada. */
+.evento-linha { align-self: center; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: center;
+  font-size: 11.5px; color: var(--tinta-3); padding: 3px 12px; border-radius: 99px; border: 1px solid var(--linha); background: var(--superficie); }
+.evento-linha .evento-texto { font-weight: 600; color: var(--tinta-2); }
+.evento-linha.evento-ganho { background: var(--verde-fundo); border-color: #a9e0c3; }
+.evento-linha.evento-ganho .evento-texto { color: var(--verde); }
+.evento-linha.evento-perdido { background: var(--vermelho-fundo); border-color: #f1c4bf; }
+.evento-linha.evento-perdido .evento-texto { color: var(--vermelho); }
 .balao .rodape .status-entrega.falha { color: var(--vermelho); font-weight: 600; }
 
 .compositor { padding: 12px 18px 15px; background: var(--superficie); border-top: 1px solid var(--linha); }
@@ -252,6 +285,11 @@ textarea.entrada { resize: vertical; min-height: 72px; }
 .compositor.modo-nota textarea { background: var(--nota); border-color: var(--nota-borda); }
 .compositor.modo-simulado textarea { background-image: var(--hachura); }
 .compositor .aviso { margin-top: 7px; font-size: 11.5px; color: var(--tinta-3); }
+.btn-icone { padding-left: 11px; padding-right: 11px; display: inline-grid; place-items: center; }
+.compositor .linha.gravando { align-items: center; font-size: 13px; color: var(--tinta-2); }
+.compositor .linha.gravando .num { flex: 1; }
+.ponto-gravando { width: 10px; height: 10px; border-radius: 50%; background: var(--vermelho); animation: piscar 1s ease-in-out infinite; }
+@keyframes piscar { 50% { opacity: 0.3; } }
 
 .painel { border-left: 1px solid var(--linha); background: var(--superficie); overflow: auto; min-height: 0; }
 .secao { padding: 16px 18px; border-bottom: 1px solid var(--linha); display: grid; gap: 12px; }

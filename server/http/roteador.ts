@@ -43,6 +43,8 @@ export interface Resposta {
   status?: number;
   corpo?: unknown;
   headers?: Record<string, string>;
+  /** Resposta binária (arquivo). Quando presente, `corpo` é ignorado. */
+  binario?: Buffer;
 }
 
 type Handler = (ctx: Ctx) => Promise<Resposta>;
@@ -52,17 +54,21 @@ interface Rota {
   partes: string[];
   handler: Handler;
   publica: boolean;
+  /** Limite de corpo desta rota (o padrão do servidor vale para as demais). */
+  maxBytes?: number;
 }
+
+interface OpcoesRota { publica?: boolean; maxBytes?: number }
 
 export class Roteador {
   private rotas: Rota[] = [];
 
-  private add(metodo: string, caminho: string, handler: Handler, publica: boolean) {
-    this.rotas.push({ metodo, partes: caminho.split('/').filter(Boolean), handler, publica });
+  private add(metodo: string, caminho: string, handler: Handler, o: OpcoesRota) {
+    this.rotas.push({ metodo, partes: caminho.split('/').filter(Boolean), handler, publica: o.publica ?? false, maxBytes: o.maxBytes });
   }
-  get(c: string, h: Handler, o: { publica?: boolean } = {}) { this.add('GET', c, h, o.publica ?? false); }
-  post(c: string, h: Handler, o: { publica?: boolean } = {}) { this.add('POST', c, h, o.publica ?? false); }
-  patch(c: string, h: Handler, o: { publica?: boolean } = {}) { this.add('PATCH', c, h, o.publica ?? false); }
+  get(c: string, h: Handler, o: OpcoesRota = {}) { this.add('GET', c, h, o); }
+  post(c: string, h: Handler, o: OpcoesRota = {}) { this.add('POST', c, h, o); }
+  patch(c: string, h: Handler, o: OpcoesRota = {}) { this.add('PATCH', c, h, o); }
 
   encontrar(metodo: string, caminho: string): { rota: Rota; params: Record<string, string> } | null {
     const partes = caminho.split('/').filter(Boolean);

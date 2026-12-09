@@ -166,3 +166,105 @@ export async function enviarTextoEvolutionApi(
   const id = texto(obj(r?.['key'])?.['id']);
   return { messageid: id ?? undefined };
 }
+
+// ───────────────────────── Mídia e foto de perfil ─────────────────────────
+
+/** Referência guardada pelo CRM para buscar o arquivo depois (não é o arquivo). */
+export interface RefMidiaEvolutionApi {
+  key: { id: string; remoteJid?: string; fromMe?: boolean };
+  /** Bloco da mensagem de mídia (url, mediaKey, directPath…), sem a miniatura. */
+  message?: Record<string, unknown>;
+}
+
+export interface ArquivoBaixado {
+  dados: Buffer;
+  mime: string | null;
+  nome: string | null;
+}
+
+/**
+ * Baixa a mídia de uma mensagem (`/chat/getBase64FromMediaMessage`). Com o bloco
+ * da mensagem em mãos a Evolution API não precisa procurar no banco dela; se ela
+ * recusar, tentamos só pela chave (ela procura a mensagem que guardou). Quando o
+ * arquivo já saiu do servidor do WhatsApp, a própria Evolution API pede ao
+ * celular conectado para reenviá-lo.
+ */
+export async function baixarMidiaEvolutionApi(
+  cfg: ConfigEvolutionApi, name: string, token: string, ref: RefMidiaEvolutionApi,
+): Promise<ArquivoBaixado> {
+  const caminho = `/chat/getBase64FromMediaMessage/${enc(name)}`;
+  let r: Record<string, unknown> | null;
+  try {
+    r = obj(await chamar(cfg, caminho, 'POST', token, { message: ref, convertToMp4: false }));
+  } catch (e) {
+    if (!ref.message || (e instanceof ErroEvolutionApi && (e.statusCode === 401 || e.statusCode === 403))) throw e;
+    r = obj(await chamar(cfg, caminho, 'POST', token, { message: { key: ref.key }, convertToMp4: false }));
+  }
+  const base64 = texto(r?.['base64']);
+  if (!base64) throw new ErroEvolutionApi(502, caminho.split('/').slice(0, 3).join('/'), 'resposta sem arquivo');
+  return {
+    dados: Buffer.from(base64.replace(/^data:[^,]*,/, ''), 'base64'),
+    mime: texto(r?.['mimetype']),
+    nome: texto(r?.['fileName']),
+  };
+}
+
+/** Endereço da foto de perfil de um número (null se ele esconde a foto). */
+export async function fotoPerfilEvolutionApi(
+  cfg: ConfigEvolutionApi, name: string, token: string, numero: string,
+): Promise<string | null> {
+  const r = obj(await chamar(cfg, `/chat/fetchProfilePictureUrl/${enc(name)}`, 'POST', token, { number: numero }));
+  const url = texto(r?.['profilePictureUrl']);
+  return url && /^https:\/\//.test(url) ? url : null;
+}
+
+export type TipoMidiaEnvio = 'imagem' | 'video' | 'audio' | 'documento';
+
+/**
+ * Envia um arquivo. Áudio vai por `/message/sendWhatsAppAudio` (chega como
+ * mensagem de voz; a Evolution API converte o formato); o resto por
+ * `/message/sendMedia`. Devolve o id e a referência para rever o arquivo depois.
+ */
+export async function enviarMidiaEvolutionApi(
+  cfg: ConfigEvolutionApi, name: string, token: string,
+  p: { numero: string; tipo: TipoMidiaEnvio; dados: Buffer; mime: string; nome: string | null; legenda: string | null },
+): Promise<{ messageid?: string; ref: RefMidiaEvolutionApi | null }> {
+  const base64 = p.dados.toString('base64');
+  const r = p.tipo === 'audio'
+    ? obj(await chamar(cfg, `/message/sendWhatsAppAudio/${enc(name)}`, 'POST', token, { number: p.numero, audio: base64, encoding: true }))
+    : obj(await chamar(cfg, `/message/sendMedia/${enc(name)}`, 'POST', token, {
+      number: p.numero,
+      mediatype: p.tipo === 'imagem' ? 'image' : p.tipo === 'video' ? 'video' : 'document',
+      mimetype: p.mime,
+      media: base64,
+      ...(p.legenda ? { caption: p.legenda } : {}),
+      ...(p.nome ? { fileName: p.nome } : {}),
+    }));
+  const key = obj(r?.['key']);
+  const id = texto(key?.['id']);
+  if (!id) return { messageid: undefined, ref: null };
+  const msg = obj(r?.['message']);
+  return {
+    messageid: id,
+    ref: {
+      key: { id, remoteJid: texto(key?.['remoteJid']) ?? undefined, fromMe: true },
+      ...(msg ? { message: semMiniatura(msg) } : {}),
+    },
+  };
+}
+
+/** Tira a miniatura (já guardada à parte) e o base64 do bloco de mensagem. */
+export function semMiniatura(m: Record<string, unknown>): Record<string, unknown> {
+  const saida: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(m)) {
+    if (k === 'base64') continue;
+    const o = obj(v);
+    if (o) {
+      const { jpegThumbnail: _a, thumbnail: _b, ...resto } = o;
+      saida[k] = resto;
+    } else {
+      saida[k] = v;
+    }
+  }
+  return saida;
+}

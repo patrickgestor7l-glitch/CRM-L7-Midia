@@ -1,26 +1,43 @@
 import { randomUUID } from 'node:crypto';
 import type { Cliente } from '../db/conexao.ts';
-import type { ConversaDetalheDTO, ConversaResumoDTO, MensagemDTO } from '../compartilhado/tipos.ts';
-import { naoEncontrado } from '../http/roteador.ts';
-import { ehProvedorReal } from './provedores.ts';
-import { paraContato, paraMensagem, paraOportunidade, iso, SELECT_OPORTUNIDADE } from './mapeadores.ts';
+import type {
+  ConversaDetalheDTO, ConversaResumoDTO, EventoConversaDTO, MensagemDTO, StatusComercial, TipoMidia,
+} from '../compartilhado/tipos.ts';
+import { ErroHttp, naoEncontrado } from '../http/roteador.ts';
+import { ehProvedorReal, suportaMidia } from './provedores.ts';
+import { paraContato, paraMensagem, paraOportunidade, iso, isoObrig, SELECT_OPORTUNIDADE } from './mapeadores.ts';
 
 export type Aba = 'nao_respondidas' | 'minhas' | 'todas';
 
+/** Última mensagem é do contato, conversa aberta e ninguém marcou como lida. */
+const AGUARDANDO = (p = '') =>
+  `(${p}ultima_mensagem_de = 'entrada' AND ${p}status_conversa = 'aberta' AND ${p}lida_em IS NULL)`;
+
 const SELECT_CONVERSA = `
-  SELECT cv.*, ct.nome AS contato_nome, ct.telefone_e164 AS contato_telefone,
+  SELECT cv.*, ${AGUARDANDO('cv.')} AS aguardando, ct.nome AS contato_nome, ct.telefone_e164 AS contato_telefone,
          u.nome AS responsavel_nome, i.nome AS canal_nome, i.provedor AS canal_provedor,
          (i.provedor IN ('uazapi', 'evolution_go', 'evolution_api') AND i.estado = 'ativa' AND i.status_conexao = 'conectado') AS canal_conectado,
-         ult.texto AS previa, ult.simulada AS previa_simulada
+         ult.texto AS previa, ult.simulada AS previa_simulada, ult.midia_tipo AS previa_midia,
+         opa.status_comercial AS op_status,
+         EXISTS (SELECT 1 FROM oportunidade og WHERE og.contato_id = cv.contato_id AND og.status_comercial = 'ganho') AS ja_cliente
     FROM conversa cv
     JOIN contato ct ON ct.id = cv.contato_id
     JOIN instancia_whatsapp i ON i.id = cv.instancia_id
     LEFT JOIN usuario u ON u.id = cv.responsavel_id
     LEFT JOIN LATERAL (
-      SELECT m.texto, m.simulada FROM mensagem m
+      SELECT m.texto, m.simulada, m.midia_tipo FROM mensagem m
        WHERE m.conversa_id = cv.id AND NOT m.nota_interna
        ORDER BY m.criado_em DESC LIMIT 1
-    ) ult ON true`;
+    ) ult ON true
+    LEFT JOIN LATERAL (
+      SELECT o.status_comercial FROM oportunidade o
+       WHERE o.contato_id = cv.contato_id
+       ORDER BY (o.status_comercial = 'em_aberto') DESC, o.criada_em DESC LIMIT 1
+    ) opa ON true`;
+
+const ROTULO_MIDIA: Record<TipoMidia, string> = {
+  imagem: '📷 Foto', audio: '🎤 Áudio', video: '🎥 Vídeo', documento: '📄 Documento', figurinha: 'Figurinha',
+};
 
 function paraResumo(r: Record<string, unknown>): ConversaResumoDTO {
   return {
@@ -32,13 +49,71 @@ function paraResumo(r: Record<string, unknown>): ConversaResumoDTO {
     responsavelNome: (r['responsavel_nome'] as string | null) ?? null,
     status: r['status_conversa'] as 'aberta' | 'fechada',
     ultimaMensagemEm: iso(r['ultima_mensagem_em']),
-    aguardandoResposta: r['ultima_mensagem_de'] === 'entrada' && r['status_conversa'] === 'aberta',
-    previa: (r['previa'] as string | null) ?? null,
+    aguardandoResposta: r['aguardando'] === true,
+    previa: (r['previa'] as string | null)
+      ?? (r['previa_midia'] ? ROTULO_MIDIA[r['previa_midia'] as TipoMidia] ?? 'Arquivo' : null),
     previaSimulada: r['previa_simulada'] === true,
     canalNome: String(r['canal_nome']),
     canalSimulado: r['canal_provedor'] === 'simulador',
     canalConectado: r['canal_conectado'] === true,
+    statusOportunidade: (r['op_status'] as StatusComercial | null) ?? null,
+    jaCliente: r['ja_cliente'] === true,
+    aceitaMidia: r['canal_conectado'] === true && provedorAceitaMidia(String(r['canal_provedor'])),
   };
+}
+
+function provedorAceitaMidia(p: string): boolean {
+  return ehProvedorReal(p) && suportaMidia(p);
+}
+
+/** Colunas de mensagem para a tela — sem a miniatura (servida à parte). */
+const COLUNAS_MENSAGEM = `m.id, m.direcao, m.texto, m.origem, m.simulada, m.nota_interna, m.status, m.criado_em,
+  m.envio_estado, m.midia_tipo, m.midia_mime, m.midia_nome, m.midia_bytes, m.midia_duracao_s,
+  CASE WHEN m.midia_ref IS NULL THEN NULL ELSE true END AS midia_ref,
+  (m.midia_miniatura IS NOT NULL) AS tem_miniatura`;
+
+/**
+ * Linha do tempo das oportunidades do contato, para aparecer no meio da
+ * conversa: criação, cada mudança de etapa, ganho, perda e reabertura. Os dados
+ * vêm dos gatilhos do banco (nenhuma rota consegue mover sem deixar rastro).
+ */
+export async function eventosDaConversa(c: Cliente, contatoId: string): Promise<EventoConversaDTO[]> {
+  const etapas = await c.query<{ id: string; anterior: string | null; nova: string; usuario: string | null; em: Date }>(
+    `SELECT h.id, ea.nome AS anterior, en.nome AS nova, u.nome AS usuario, h.alterado_em AS em
+       FROM oportunidade_etapa_historico h
+       JOIN oportunidade o ON o.id = h.oportunidade_id
+       JOIN etapa en ON en.id = h.etapa_nova_id
+       LEFT JOIN etapa ea ON ea.id = h.etapa_anterior_id
+       LEFT JOIN usuario u ON u.id = h.alterado_por_id
+      WHERE o.contato_id = $1`,
+    [contatoId],
+  );
+  const status = await c.query<{ id: string; novo: string; motivo: string | null; usuario: string | null; em: Date }>(
+    `SELECT a.id, a.valor_novo ->> 'status_comercial' AS novo, mp.nome AS motivo, u.nome AS usuario, a.ocorrido_em AS em
+       FROM log_auditoria a
+       JOIN oportunidade o ON o.id = a.entidade_id
+       LEFT JOIN motivo_perda mp ON mp.id::text = a.valor_novo ->> 'motivo_perda_id'
+       LEFT JOIN usuario u ON u.id = a.usuario_id
+      WHERE a.entidade = 'oportunidade' AND o.contato_id = $1 AND a.valor_novo ? 'status_comercial'`,
+    [contatoId],
+  );
+  const eventos: EventoConversaDTO[] = etapas.rows.map((r) => ({
+    id: r.id,
+    tipo: r.anterior ? 'etapa' as const : 'criacao' as const,
+    texto: r.anterior ? `Movido para ${r.nova}` : `Entrou no funil em ${r.nova}`,
+    usuarioNome: r.usuario,
+    ocorridoEm: isoObrig(r.em),
+  }));
+  for (const r of status.rows) {
+    if (r.novo === 'ganho') {
+      eventos.push({ id: r.id, tipo: 'ganho', texto: 'Venda ganha', usuarioNome: r.usuario, ocorridoEm: isoObrig(r.em) });
+    } else if (r.novo === 'perdido') {
+      eventos.push({ id: r.id, tipo: 'perdido', texto: r.motivo ? `Venda perdida · ${r.motivo}` : 'Venda perdida', usuarioNome: r.usuario, ocorridoEm: isoObrig(r.em) });
+    } else if (r.novo === 'em_aberto') {
+      eventos.push({ id: r.id, tipo: 'reaberta', texto: 'Oportunidade reaberta', usuarioNome: r.usuario, ocorridoEm: isoObrig(r.em) });
+    }
+  }
+  return eventos.sort((a, b) => a.ocorridoEm.localeCompare(b.ocorridoEm));
 }
 
 export async function listarConversas(
@@ -47,7 +122,7 @@ export async function listarConversas(
 ): Promise<{ conversas: ConversaResumoDTO[]; contadores: Record<Aba, number> }> {
   const cond: string[] = [];
   const params: unknown[] = [];
-  if (o.aba === 'nao_respondidas') cond.push(`cv.ultima_mensagem_de = 'entrada' AND cv.status_conversa = 'aberta'`);
+  if (o.aba === 'nao_respondidas') cond.push(AGUARDANDO('cv.'));
   if (o.aba === 'minhas') {
     params.push(o.usuarioId);
     cond.push(`cv.responsavel_id = $${params.length}`);
@@ -70,7 +145,7 @@ export async function listarConversas(
     params,
   );
   const contadores = await c.query<{ nao_respondidas: number; minhas: number; todas: number }>(
-    `SELECT count(*) FILTER (WHERE ultima_mensagem_de = 'entrada' AND status_conversa = 'aberta')::int AS nao_respondidas,
+    `SELECT count(*) FILTER (WHERE ${AGUARDANDO()})::int AS nao_respondidas,
             count(*) FILTER (WHERE responsavel_id = $1)::int AS minhas,
             count(*)::int AS todas
        FROM conversa`,
@@ -85,7 +160,7 @@ export async function obterConversa(c: Cliente, id: string): Promise<ConversaDet
   if (!linha) throw naoEncontrado('Conversa não encontrada.');
   const msgs = await c.query(
     `SELECT * FROM (
-       SELECT m.*, u.nome AS autor_nome FROM mensagem m
+       SELECT ${COLUNAS_MENSAGEM}, u.nome AS autor_nome FROM mensagem m
          LEFT JOIN usuario u ON u.id = m.autor_id
         WHERE m.conversa_id = $1
         ORDER BY m.criado_em DESC LIMIT 500
@@ -103,13 +178,14 @@ export async function obterConversa(c: Cliente, id: string): Promise<ConversaDet
     mensagens: msgs.rows.map(paraMensagem),
     contato: paraContato(contato.rows[0]!),
     oportunidade: op.rows[0] ? paraOportunidade(op.rows[0]) : null,
+    eventos: await eventosDaConversa(c, String(linha['contato_id'])),
   };
 }
 
 export async function atualizarConversa(
   c: Cliente,
   id: string,
-  d: { responsavelId?: string | null; status?: 'aberta' | 'fechada' },
+  d: { responsavelId?: string | null; status?: 'aberta' | 'fechada'; lida?: boolean },
 ): Promise<ConversaDetalheDTO> {
   const sets: string[] = [];
   const params: unknown[] = [];
@@ -121,12 +197,23 @@ export async function atualizarConversa(
     params.push(d.status);
     sets.push(`status_conversa = $${params.length}`);
   }
+  // "Marcar como lida": sai de "aguardando resposta" sem precisar responder.
+  if (d.lida !== undefined) sets.push(d.lida ? 'lida_em = now()' : 'lida_em = NULL');
   if (sets.length) {
     params.push(id);
     const r = await c.query(`UPDATE conversa SET ${sets.join(', ')} WHERE id = $${params.length}`, params);
     if (r.rowCount === 0) throw naoEncontrado('Conversa não encontrada.');
   }
   return obterConversa(c, id);
+}
+
+/** Arquivo anexado pelo atendente, já validado pela rota. */
+export interface AnexoEnvio {
+  tipo: 'imagem' | 'video' | 'audio' | 'documento';
+  mime: string;
+  nome: string | null;
+  dados: Buffer;
+  duracaoS?: number | null;
 }
 
 export interface ResultadoRegistro {
@@ -151,7 +238,7 @@ export interface ResultadoRegistro {
 export async function registrarMensagem(
   c: Cliente,
   conversaId: string,
-  d: { texto: string; notaInterna: boolean },
+  d: { texto: string | null; notaInterna: boolean; midia?: AnexoEnvio },
   autorId: string,
   opcoes: { envioRealHabilitado: boolean } = { envioRealHabilitado: false },
 ): Promise<ResultadoRegistro> {
@@ -171,6 +258,10 @@ export async function registrarMensagem(
     ehProvedorReal(info.provedor) && info.estado === 'ativa' && info.status_conexao === 'conectado';
   const envioReal = !d.notaInterna && opcoes.envioRealHabilitado && canalConectado;
   const simulada = !d.notaInterna && !envioReal;
+  // Arquivo só existe como envio REAL: não há "foto simulada" nem nota com anexo.
+  if (d.midia && (d.notaInterna || !envioReal || !provedorAceitaMidia(info.provedor))) {
+    throw new ErroHttp(409, 'midia_indisponivel', 'Para enviar arquivos e áudios, o WhatsApp precisa estar conectado pela Evolution API.');
+  }
 
   const op = await c.query<{ id: string }>(
     `SELECT id FROM oportunidade WHERE contato_id = $1 AND status_comercial = 'em_aberto'
@@ -183,14 +274,25 @@ export async function registrarMensagem(
   const status = envioReal ? 'Queued' : null;
   const envioProxima = envioReal ? new Date() : null;
 
+  const md = d.midia;
   const r = await c.query(
     `INSERT INTO mensagem (empresa_id, conversa_id, oportunidade_id, provedor_id, direcao, tipo, texto,
-                           origem, simulada, nota_interna, autor_id, status, envio_estado, envio_proxima_em)
-     VALUES (tenant_atual(), $1, $2, $3, 'saida', 'Conversation', $4, 'interface', $5, $6, $7, $8, $9, $10)
+                           origem, simulada, nota_interna, autor_id, status, envio_estado, envio_proxima_em,
+                           midia_tipo, midia_mime, midia_nome, midia_bytes, midia_duracao_s)
+     VALUES (tenant_atual(), $1, $2, $3, 'saida', $11, $4, 'interface', $5, $6, $7, $8, $9, $10, $12, $13, $14, $15, $16)
      RETURNING *, (SELECT nome FROM usuario WHERE id = $7) AS autor_nome`,
     [conversaId, op.rows[0]?.id ?? null, `local:${randomUUID()}`, d.texto,
-     simulada, d.notaInterna, autorId, status, envioEstado, envioProxima],
+     simulada, d.notaInterna, autorId, status, envioEstado, envioProxima,
+     md ? md.tipo : 'Conversation', md?.tipo ?? null, md?.mime ?? null, md?.nome ?? null, md ? md.dados.length : null,
+     md?.duracaoS ?? null],
   );
+  if (md) {
+    // O arquivo fica guardado SÓ até sair: o worker apaga a linha após o envio.
+    await c.query(
+      'INSERT INTO mensagem_anexo_envio (empresa_id, mensagem_id, conteudo) VALUES (tenant_atual(), $1, $2)',
+      [r.rows[0]!['id'], md.dados],
+    );
+  }
 
   // Nota interna não conta como resposta ao lead: a conversa continua
   // "aguardando resposta" (RN-INBOX-01).

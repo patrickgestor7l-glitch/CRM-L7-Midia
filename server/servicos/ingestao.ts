@@ -151,14 +151,41 @@ export async function ingerirEvento(
     );
   }
 
+  // Eco da NOSSA mensagem que chegou antes de o envio gravar o id do provedor:
+  // em vez de criar uma segunda, liga o id à mensagem que está saindo.
+  if (m.fromMe && m.provedorMessageId) {
+    const saindo = await c.query<{ id: string }>(
+      `UPDATE mensagem SET provedor_message_id = $1
+        WHERE id = (
+          SELECT id FROM mensagem
+           WHERE conversa_id = $2 AND origem = 'interface' AND direcao = 'saida'
+             AND envio_estado IN ('pendente', 'enviando') AND provedor_message_id IS NULL
+             AND coalesce(texto, '') = coalesce($3, '') AND coalesce(midia_tipo, '') = coalesce($4, '')
+             AND criado_em > now() - interval '10 minutes'
+           ORDER BY criado_em LIMIT 1)
+       RETURNING id`,
+      [m.provedorMessageId, conversaId, m.texto, m.midia?.tipo ?? null],
+    );
+    if (saindo.rows[0]) {
+      return {
+        tipo: 'processado', mensagemId: saindo.rows[0].id, nova: false,
+        contatoId, conversaId, oportunidadeId, oportunidadeCriada: false,
+      };
+    }
+  }
+
+  const md = m.midia;
   const ins = await c.query<{ id: string }>(
     `INSERT INTO mensagem (empresa_id, conversa_id, oportunidade_id, provedor_id, provedor_message_id,
-                           direcao, tipo, texto, status, origem, simulada, timestamp_provedor)
-     VALUES (tenant_atual(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                           direcao, tipo, texto, status, origem, simulada, timestamp_provedor,
+                           midia_tipo, midia_mime, midia_nome, midia_bytes, midia_duracao_s, midia_miniatura, midia_ref)
+     VALUES (tenant_atual(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
      ON CONFLICT (empresa_id, provedor_id) DO NOTHING
      RETURNING id`,
     [conversaId, oportunidadeId, m.provedorId, m.provedorMessageId, m.fromMe ? 'saida' : 'entrada',
-     m.tipo, m.texto, m.status, o.origem, simulado, m.timestampProvedor],
+     m.tipo, m.texto, m.status, o.origem, simulado, m.timestampProvedor,
+     md?.tipo ?? null, md?.mime ?? null, md?.nome ?? null, md?.bytes ?? null, md?.duracaoS ?? null,
+     md?.miniatura ?? null, md?.ref ? JSON.stringify(md.ref) : null],
   );
   if (!ins.rows[0]) {
     // Corrida perdida para uma entrega concorrente idêntica: a outra venceu.
@@ -172,7 +199,8 @@ export async function ingerirEvento(
   // Mensagem recebida reabre a conversa (RN-EST-03) mas nunca reabre uma
   // oportunidade ganha ou perdida.
   await c.query(
-    `UPDATE conversa SET ultima_mensagem_em = coalesce($2, now()), ultima_mensagem_de = $3, status_conversa = 'aberta'
+    `UPDATE conversa SET ultima_mensagem_em = coalesce($2, now()), ultima_mensagem_de = $3, status_conversa = 'aberta',
+            lida_em = CASE WHEN $3 = 'entrada' THEN NULL ELSE lida_em END
       WHERE id = $1`,
     [conversaId, m.timestampProvedor, m.fromMe ? 'saida' : 'entrada'],
   );

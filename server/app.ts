@@ -55,7 +55,16 @@ export function criarApp(o: OpcoesApp) {
     const achado = roteador.encontrar(metodo, url.pathname);
     if (!achado) return responderJson(res, 404, { erro: 'rota_desconhecida', mensagem: 'Rota não encontrada.' });
 
-    const { texto, excedeu } = await lerCorpo(req, maxBody);
+    // Sessão antes do corpo: rota com limite grande (envio de arquivo) não lê
+    // megabytes de quem nem está logado.
+    const cookies = lerCookies(req.headers.cookie);
+    const sessao = await validarSessao(cookies[COOKIE_SESSAO]);
+    if (!achado.rota.publica && !sessao) {
+      req.resume();
+      return responderJson(res, 401, { erro: 'nao_autenticado', mensagem: 'Faça login para continuar.' });
+    }
+
+    const { texto, excedeu } = await lerCorpo(req, achado.rota.maxBytes ?? maxBody);
     if (excedeu) return responderJson(res, 413, { erro: 'corpo_grande_demais', mensagem: 'Dados grandes demais.' });
 
     let corpo: unknown = undefined;
@@ -67,15 +76,20 @@ export function criarApp(o: OpcoesApp) {
       }
     }
 
-    const cookies = lerCookies(req.headers.cookie);
-    const sessao = await validarSessao(cookies[COOKIE_SESSAO]);
-    if (!achado.rota.publica && !sessao) {
-      return responderJson(res, 401, { erro: 'nao_autenticado', mensagem: 'Faça login para continuar.' });
-    }
-
     const ctx: Ctx = { req, res, url, params: achado.params, corpo, cookies, sessao, correlationId };
     try {
       const r = await achado.rota.handler(ctx);
+      if (r.binario) {
+        res.writeHead(r.status ?? 200, {
+          ...CABECALHOS_SEGURANCA,
+          // Arquivo vindo de fora nunca roda como página do CRM.
+          'Content-Security-Policy': "default-src 'none'; sandbox",
+          'Content-Length': r.binario.length,
+          ...r.headers,
+        });
+        res.end(r.binario);
+        return;
+      }
       responderJson(res, r.status ?? 200, r.corpo, r.headers);
     } catch (e) {
       const { status, corpo: c } = erroParaResposta(e, correlationId);

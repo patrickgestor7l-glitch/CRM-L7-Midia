@@ -116,6 +116,31 @@ export interface MensagemDTO {
   status: string | null;
   autorNome: string | null;
   criadoEm: string;
+  /** Anexo da mensagem. O arquivo em si é buscado na hora em /api/mensagens/:id/midia. */
+  midia: MidiaDTO | null;
+}
+
+export type TipoMidia = 'imagem' | 'audio' | 'video' | 'documento' | 'figurinha';
+
+export interface MidiaDTO {
+  tipo: TipoMidia;
+  mime: string | null;
+  nome: string | null;
+  bytes: number | null;
+  duracaoS: number | null;
+  /** Há miniatura em /api/mensagens/:id/miniatura (prévia que nunca expira). */
+  temMiniatura: boolean;
+  /** O arquivo pode ser buscado pelo CRM (falso: provedor não permite abrir por aqui). */
+  disponivel: boolean;
+}
+
+/** Linha do tempo da conversa: mudanças de etapa e resultado da oportunidade. */
+export interface EventoConversaDTO {
+  id: string;
+  tipo: 'criacao' | 'etapa' | 'ganho' | 'perdido' | 'reaberta';
+  texto: string;
+  usuarioNome: string | null;
+  ocorridoEm: string;
 }
 
 export interface ConversaResumoDTO {
@@ -135,6 +160,12 @@ export interface ConversaResumoDTO {
   canalSimulado: boolean;
   /** Canal WhatsApp real e conectado: respostas saem de verdade pelo WhatsApp. */
   canalConectado: boolean;
+  /** Resultado da oportunidade atual do contato (a em aberto; se não houver, a mais recente). */
+  statusOportunidade: StatusComercial | null;
+  /** O contato já fechou alguma venda (mesmo que a oportunidade atual esteja em aberto). */
+  jaCliente: boolean;
+  /** Dá para enviar arquivos e áudio por este canal. */
+  aceitaMidia: boolean;
 }
 
 export interface ConversaDetalheDTO extends ConversaResumoDTO {
@@ -142,6 +173,8 @@ export interface ConversaDetalheDTO extends ConversaResumoDTO {
   contato: ContatoDTO;
   /** A oportunidade em aberto mais recente; se não houver, a mais recente. */
   oportunidade: OportunidadeDTO | null;
+  /** Histórico de etapas/resultado de todas as oportunidades do contato. */
+  eventos: EventoConversaDTO[];
 }
 
 export interface ColunaKanbanDTO {

@@ -6,7 +6,8 @@
  *
  * Fluxo:
  *   1. Sem instância → botão "Conectar WhatsApp" (admin)
- *   2. Conectando → exibe QR code + polling a cada 3s
+ *   2. Conectando → exibe QR code + polling do status a cada 3s; o QR é
+ *      renovado sozinho (o do WhatsApp vence em poucos segundos)
  *   3. Conectado → mostra número + botão "Desconectar"
  *   4. Hibernado → mostra status + botão "Reconectar"
  *   5. Desconectado (com instância existente) → botão "Reconectar"
@@ -50,7 +51,13 @@ export function Configuracoes() {
         setEstado({ tipo: 'sem_instancia' });
         limparPoll();
       } else {
-        setEstado({ tipo: 'instancia', instancia: r });
+        // O status não traz o QR: mantém o que já está na tela enquanto conecta
+        // (antes o QR era apagado no primeiro ciclo e a tela travava em "Aguardando").
+        setEstado((ant) => ({
+          tipo: 'instancia',
+          instancia: r,
+          qrcode: r.statusConexao === 'conectando' && ant.tipo === 'instancia' ? ant.qrcode : null,
+        }));
         // Se conectou, para o polling
         if (r.statusConexao === 'conectado') limparPoll();
       }
@@ -70,6 +77,26 @@ export function Configuracoes() {
     limparPoll();
     pollRef.current = setInterval(() => void carregarStatus(), 3000);
   }, [carregarStatus, limparPoll]);
+
+  // Enquanto conecta, busca o QR vigente: logo de cara se ainda não há QR na
+  // tela, e depois a cada 15 s (o WhatsApp troca o QR a cada ~20 s).
+  const conectando = estado.tipo === 'instancia' && estado.instancia.statusConexao === 'conectando';
+  const temQr = estado.tipo === 'instancia' && Boolean(estado.qrcode);
+  useEffect(() => {
+    if (!conectando || !ehAdmin) return;
+    let ativo = true;
+    async function renovar() {
+      try {
+        const r = await api.get<{ qrcode: string | null; statusConexao: string }>('/api/whatsapp/qrcode');
+        if (ativo && r.qrcode) {
+          setEstado((ant) => (ant.tipo === 'instancia' && ant.instancia.statusConexao === 'conectando' ? { ...ant, qrcode: r.qrcode } : ant));
+        }
+      } catch { /* o polling de status continua; tenta de novo no próximo ciclo */ }
+    }
+    if (!temQr) void renovar();
+    const t = setInterval(() => void renovar(), temQr ? 15000 : 4000);
+    return () => { ativo = false; clearInterval(t); };
+  }, [conectando, temQr, ehAdmin]);
 
   async function conectar() {
     setCarregandoAcao(true);
@@ -222,6 +249,11 @@ export function Configuracoes() {
                   {(estado.instancia.statusConexao === 'desconectado' || estado.instancia.statusConexao === 'hibernado') && (
                     <button className="btn btn-primario" onClick={() => void reconectar()} disabled={carregandoAcao}>
                       {carregandoAcao ? 'Reconectando…' : 'Reconectar'}
+                    </button>
+                  )}
+                  {estado.instancia.statusConexao === 'conectando' && (
+                    <button className="btn" onClick={() => void reconectar()} disabled={carregandoAcao}>
+                      {carregandoAcao ? 'Gerando…' : 'Gerar novo QR'}
                     </button>
                   )}
                   {estado.instancia.statusConexao === 'conectado' && (

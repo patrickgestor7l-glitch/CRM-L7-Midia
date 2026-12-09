@@ -49,6 +49,14 @@ export function dataHora(iso: string): string {
   return new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
+/** Tamanho de arquivo legível (ex.: 1,2 MB). */
+export function tamanhoArquivo(bytes: number | null): string {
+  if (bytes == null) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / 1024 / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB`;
+}
+
 export function iniciais(nome: string | null | undefined): string {
   if (!nome) return '?';
   const p = nome.trim().split(/\s+/);

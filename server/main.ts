@@ -10,6 +10,7 @@ import { iniciarPool } from './db/conexao.ts';
 import { criarApp } from './app.ts';
 import { carregarChaveMestra } from './lib/crypto.ts';
 import { iniciarWorkerEnvio } from './servicos/envio.ts';
+import { iniciarLimpezaCache } from './lib/cache-temporario.ts';
 import { log } from './lib/logger.ts';
 
 export async function iniciarServidor(o: { porta?: number; databaseUrl?: string } = {}) {
@@ -70,6 +71,9 @@ export async function iniciarServidor(o: { porta?: number; databaseUrl?: string 
   if (envioReal && chaveMestra) {
     iniciarWorkerEnvio({ uazapi, evolutionGo, evolutionApi, padrao: provedorPadrao }, chaveMestra);
   }
+
+  // Cópias temporárias de mídia/foto: apaga as vencidas a cada hora (o CRM não acumula arquivos).
+  iniciarLimpezaCache();
 
   const porta = o.porta ?? envInt('PORT', 3000);
   await new Promise<void>((r) => app.listen(porta, r));

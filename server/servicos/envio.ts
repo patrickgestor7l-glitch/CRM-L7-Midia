@@ -22,7 +22,10 @@ import { ehEstadoConhecido } from '../integracao/uazapi/status.ts';
 import { ErroUazapi } from './uazapi-client.ts';
 import { ErroEvolutionGo } from '../integracao/evolution-go/cliente.ts';
 import { ErroEvolutionApi } from '../integracao/evolution-api/cliente.ts';
-import { enviarTextoProvedor, ehProvedorReal, provedorConfigurado, type ConfigProvedores } from './provedores.ts';
+import {
+  enviarMidiaProvedor, enviarTextoProvedor, ehProvedorReal, provedorConfigurado, RecursoNaoSuportado,
+  type ConfigProvedores,
+} from './provedores.ts';
 
 const MAX_TENTATIVAS = 5;
 const LOTE_PADRAO = 5;
@@ -43,6 +46,7 @@ function descreverErro(e: unknown): string {
   if (e instanceof ErroUazapi) return `Uazapi ${e.endpoint}: HTTP ${e.statusCode}`;
   if (e instanceof ErroEvolutionGo) return `Evolution Go ${e.endpoint}: HTTP ${e.statusCode}`;
   if (e instanceof ErroEvolutionApi) return `Evolution API ${e.endpoint}: HTTP ${e.statusCode}`;
+  if (e instanceof RecursoNaoSuportado) return e.message;
   return `erro inesperado: ${(e as Error).message?.slice(0, 120) ?? 'desconhecido'}`;
 }
 
@@ -89,6 +93,9 @@ async function processarMensagem(
 ): Promise<'enviado' | 'falha' | 'reagendado'> {
   const q = await db.query<{
     texto: string | null;
+    midia_tipo: 'imagem' | 'video' | 'audio' | 'documento' | null;
+    midia_mime: string | null;
+    midia_nome: string | null;
     envio_tentativas: number;
     telefone_e164: string;
     token_cifrado: string | null;
@@ -97,7 +104,7 @@ async function processarMensagem(
     estado: string;
     provedor: string;
   }>(
-    `SELECT m.texto, m.envio_tentativas, ct.telefone_e164,
+    `SELECT m.texto, m.midia_tipo, m.midia_mime, m.midia_nome, m.envio_tentativas, ct.telefone_e164,
             i.token_cifrado, i.provedor_instancia_id, i.status_conexao, i.estado, i.provedor
        FROM mensagem m
        JOIN conversa cv ON cv.id = m.conversa_id
@@ -123,7 +130,29 @@ async function processarMensagem(
   const numero = linha.telefone_e164.replace(/^\+/, '');
   try {
     const token = decifrarCredencial(linha.token_cifrado, chaveMestra);
-    const resp = await enviarTextoProvedor(linha.provedor, cfgs, { token, provedorInstanciaId: linha.provedor_instancia_id }, { numero, texto: linha.texto ?? '' });
+    const inst = { token, provedorInstanciaId: linha.provedor_instancia_id };
+    if (linha.midia_tipo) {
+      const anexo = await db.query<{ conteudo: Buffer }>('SELECT conteudo FROM mensagem_anexo_envio WHERE mensagem_id = $1', [mensagemId]);
+      if (!anexo.rows[0]) {
+        await marcarFalha(db, mensagemId, 'arquivo do envio não encontrado');
+        return 'falha';
+      }
+      const resp = await enviarMidiaProvedor(linha.provedor, cfgs, inst, {
+        numero, tipo: linha.midia_tipo, dados: anexo.rows[0].conteudo,
+        mime: linha.midia_mime ?? 'application/octet-stream', nome: linha.midia_nome, legenda: linha.texto,
+      });
+      await db.query(
+        `UPDATE mensagem
+            SET envio_estado = 'enviado', provedor_message_id = $2, status = 'Sent', midia_ref = $3,
+                envio_erro = NULL, atualizado_em = now()
+          WHERE id = $1`,
+        [mensagemId, resp.messageid ?? null, resp.ref ? JSON.stringify(resp.ref) : null],
+      );
+      // Enviado: o arquivo sai do servidor (rever = buscar no provedor, como os recebidos).
+      await db.query('DELETE FROM mensagem_anexo_envio WHERE mensagem_id = $1', [mensagemId]);
+      return 'enviado';
+    }
+    const resp = await enviarTextoProvedor(linha.provedor, cfgs, inst, { numero, texto: linha.texto ?? '' });
     const estado = resp.status && ehEstadoConhecido(resp.status) ? resp.status : 'Sent';
     await db.query(
       `UPDATE mensagem
@@ -134,6 +163,10 @@ async function processarMensagem(
     );
     return 'enviado';
   } catch (e) {
+    if (e instanceof RecursoNaoSuportado) {
+      await marcarFalha(db, mensagemId, descreverErro(e));
+      return 'falha';
+    }
     const tentativas = linha.envio_tentativas + 1;
     const descricao = descreverErro(e);
     if (tentativas >= MAX_TENTATIVAS) {
@@ -160,6 +193,8 @@ async function marcarFalha(db: Cliente, mensagemId: string, erro: string, tentat
     sets.push(`envio_tentativas = $${params.length}`);
   }
   await db.query(`UPDATE mensagem SET ${sets.join(', ')} WHERE id = $1`, params);
+  // Falha definitiva: o arquivo anexado (se houver) também sai do servidor.
+  await db.query('DELETE FROM mensagem_anexo_envio WHERE mensagem_id = $1', [mensagemId]);
 }
 
 // ───────────────────────── Worker periódico ─────────────────────────

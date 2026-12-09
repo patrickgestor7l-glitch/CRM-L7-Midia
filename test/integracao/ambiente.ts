@@ -67,6 +67,7 @@ export interface ApiTeste {
     evolutionGo?: { serverUrl: string; apiKey: string };
     evolutionApi?: { serverUrl: string; apiKey: string };
     provedorPadrao?: 'uazapi' | 'evolution_go' | 'evolution_api';
+    buscarFoto?: (url: string) => Promise<Buffer | null>;
     chaveMestra?: Buffer;
     baseUrl: string;
   };
@@ -76,6 +77,8 @@ export interface Cliente {
   get: (c: string) => Promise<{ status: number; corpo: any }>;
   post: (c: string, corpo?: unknown) => Promise<{ status: number; corpo: any }>;
   patch: (c: string, corpo: unknown) => Promise<{ status: number; corpo: any }>;
+  /** GET de arquivo (resposta binária). */
+  arquivo: (c: string) => Promise<{ status: number; headers: Headers; dados: Buffer }>;
 }
 
 /** Chave mestra de teste (32 bytes aleatórios, gerada por execução). */
@@ -99,6 +102,7 @@ export async function subirApi(b: BancoTeste): Promise<ApiTeste> {
     evolutionGo: undefined as { serverUrl: string; apiKey: string } | undefined,
     evolutionApi: undefined as { serverUrl: string; apiKey: string } | undefined,
     provedorPadrao: undefined as 'uazapi' | 'evolution_go' | 'evolution_api' | undefined,
+    buscarFoto: undefined as ((url: string) => Promise<Buffer | null>) | undefined,
   };
   const app = criarApp(opcoes);
   await new Promise<void>((r) => app.listen(0, r));
@@ -127,6 +131,10 @@ export async function subirApi(b: BancoTeste): Promise<ApiTeste> {
       get: (c) => chamar('GET', c),
       post: (c, corpo = {}) => chamar('POST', c, corpo),
       patch: (c, corpo) => chamar('PATCH', c, corpo),
+      arquivo: async (c) => {
+        const resp = await fetch(`${base}${c}`, { headers: { cookie } });
+        return { status: resp.status, headers: resp.headers, dados: Buffer.from(await resp.arrayBuffer()) };
+      },
     };
   }
 

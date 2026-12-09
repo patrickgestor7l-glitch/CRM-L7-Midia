@@ -2,7 +2,7 @@
  * Linhas do banco → contratos da API.
  * Toda consulta daqui roda dentro de comTenant: o RLS já filtrou o tenant.
  */
-import type { ContatoDTO, MensagemDTO, OportunidadeDTO, StatusComercial } from '../compartilhado/tipos.ts';
+import type { ContatoDTO, MensagemDTO, MidiaDTO, OportunidadeDTO, StatusComercial } from '../compartilhado/tipos.ts';
 
 type Linha = Record<string, unknown>;
 
@@ -78,6 +78,16 @@ export function paraMensagem(r: Linha): MensagemDTO {
     status: txt(r['status']),
     autorNome: txt(r['autor_nome']),
     criadoEm: isoObrig(r['criado_em']),
+    midia: r['midia_tipo'] ? {
+      tipo: r['midia_tipo'] as MidiaDTO['tipo'],
+      mime: txt(r['midia_mime']),
+      nome: txt(r['midia_nome']),
+      bytes: num(r['midia_bytes']),
+      duracaoS: num(r['midia_duracao_s']),
+      temMiniatura: r['tem_miniatura'] === true || r['midia_miniatura'] != null,
+      // Disponível se o provedor deu a referência, ou se ainda está na fila de envio.
+      disponivel: r['midia_ref'] != null || r['envio_estado'] === 'pendente' || r['envio_estado'] === 'enviando',
+    } : null,
   };
 }
 

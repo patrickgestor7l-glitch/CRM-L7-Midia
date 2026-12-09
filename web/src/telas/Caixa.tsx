@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type {
-  ContatoDTO, ConversaDetalheDTO, ConversaResumoDTO, MensagemDTO, OportunidadeDTO,
+  ContatoDTO, ConversaDetalheDTO, ConversaResumoDTO, EventoConversaDTO, MensagemDTO, OportunidadeDTO, TipoMidia,
 } from '../../../server/compartilhado/tipos.ts';
 import { api, ErroApi } from '../lib/api.ts';
 import { useCarga } from '../lib/dados.ts';
-import { dinheiro, horaMensagem, nomeOuTelefone, telefone, tempoRelativo } from '../lib/formato.ts';
+import { dinheiro, horaMensagem, nomeOuTelefone, tamanhoArquivo, telefone, tempoRelativo } from '../lib/formato.ts';
 import { definirParametro, useLocal } from '../lib/navegacao.ts';
 import {
   Avatar, Campo, CampoDinheiro, Carregando, EstadoSalvar, Falha, SeloSimulado, SeloStatus, useAviso, Vazio,
@@ -70,11 +70,13 @@ export function Caixa() {
           {lista.dados?.conversas.map((cv) => (
             <button key={cv.id} className={`item-conversa${cv.aguardandoResposta ? ' aguardando' : ''}`}
               aria-current={cv.id === conversaId} onClick={() => { definirParametro('c', cv.id); setPainelAberto(false); }}>
+              <Avatar nome={cv.contatoNome} contatoId={cv.canalConectado ? cv.contatoId : undefined} />
               <span className="nome">{nomeOuTelefone(cv.contatoNome, cv.contatoTelefone)}</span>
               <span className="quando">{tempoRelativo(cv.ultimaMensagemEm)}</span>
               <span className="previa">{cv.previa ?? 'Sem mensagens ainda'}</span>
               <span className="meta">
                 {cv.aguardandoResposta && <span className="selo selo-aguardando">Aguardando resposta</span>}
+                <SeloResultado cv={cv} />
                 {cv.canalSimulado && <SeloSimulado texto="Canal simulado" />}
                 {cv.responsavelNome && <span className="mudo" style={{ fontSize: 12 }}>{cv.responsavelNome}</span>}
               </span>
@@ -91,34 +93,118 @@ export function Caixa() {
   );
 }
 
-function separarPorDia(msgs: MensagemDTO[]) {
-  const grupos: { dia: string; msgs: MensagemDTO[] }[] = [];
-  for (const m of msgs) {
-    const d = new Date(m.criadoEm);
+/** Selo discreto do resultado: venda ganha, perdida, ou contato que já comprou antes. */
+function SeloResultado({ cv }: { cv: ConversaResumoDTO }) {
+  if (cv.statusOportunidade === 'ganho') return <span className="selo selo-ganho" title="Venda ganha">✓ Ganho</span>;
+  if (cv.statusOportunidade === 'perdido') return <span className="selo selo-perdido" title="Venda perdida">Perdido</span>;
+  if (cv.jaCliente) return <span className="selo selo-ganho" title="Já comprou antes">Já é cliente</span>;
+  return null;
+}
+
+/** Mensagens e eventos do funil, intercalados por horário. */
+type ItemLinha = { tipo: 'msg'; m: MensagemDTO; quando: string } | { tipo: 'evento'; e: EventoConversaDTO; quando: string };
+
+function linhaDoTempo(msgs: MensagemDTO[], eventos: EventoConversaDTO[]): ItemLinha[] {
+  // Só eventos a partir da primeira mensagem carregada (a conversa mostra as 500 últimas).
+  const inicio = msgs[0]?.criadoEm ?? '';
+  const itens: ItemLinha[] = [
+    ...msgs.map((m) => ({ tipo: 'msg' as const, m, quando: m.criadoEm })),
+    ...eventos.filter((e) => e.ocorridoEm >= inicio || msgs.length < 500).map((e) => ({ tipo: 'evento' as const, e, quando: e.ocorridoEm })),
+  ];
+  return itens.sort((a, b) => a.quando.localeCompare(b.quando));
+}
+
+function separarPorDia(itens: ItemLinha[]) {
+  const grupos: { dia: string; itens: ItemLinha[] }[] = [];
+  for (const it of itens) {
+    const d = new Date(it.quando);
     const hoje = new Date();
     const ontem = new Date(Date.now() - 86_400_000);
     const dia = d.toDateString() === hoje.toDateString() ? 'Hoje'
       : d.toDateString() === ontem.toDateString() ? 'Ontem'
       : d.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long' });
     const ultimo = grupos.at(-1);
-    if (ultimo?.dia === dia) ultimo.msgs.push(m);
-    else grupos.push({ dia, msgs: [m] });
+    if (ultimo?.dia === dia) ultimo.itens.push(it);
+    else grupos.push({ dia, itens: [it] });
   }
   return grupos;
 }
 
-/** Status de entrega de mensagem enviada de verdade pelo WhatsApp. */
-function statusEnvio(status: string | null): { texto: string; falha: boolean } | null {
-  switch (status) {
-    case 'Queued': return { texto: 'enviando…', falha: false };
-    case 'Sent': return { texto: 'enviada ✓', falha: false };
-    case 'Delivered': return { texto: 'entregue ✓✓', falha: false };
-    case 'Read':
-    case 'Played': return { texto: 'lida ✓✓', falha: false };
-    case 'Failed':
-    case 'Expired':
-    case 'Canceled': return { texto: 'falha ao enviar', falha: true };
-    default: return null;
+function LinhaEvento({ e }: { e: EventoConversaDTO }) {
+  return (
+    <div className={`evento-linha evento-${e.tipo}`}>
+      <span className="evento-texto">{e.texto}</span>
+      <span className="num">{horaMensagem(e.ocorridoEm)}</span>
+      {e.usuarioNome && <span>· {e.usuarioNome}</span>}
+    </div>
+  );
+}
+
+/**
+ * Status de entrega no padrão do WhatsApp: relógio (enviando), um tique
+ * (enviada), dois tiques encaixados (entregue) e dois tiques azuis (lida).
+ */
+function StatusEntrega({ status }: { status: string | null }) {
+  if (status === 'Failed' || status === 'Expired' || status === 'Canceled') {
+    return <span className="status-entrega falha">falha ao enviar</span>;
+  }
+  const rotulo = status === 'Queued' ? 'Enviando' : status === 'Sent' ? 'Enviada' : status === 'Delivered' ? 'Entregue'
+    : status === 'Read' || status === 'Played' ? 'Lida' : null;
+  if (!rotulo) return null;
+  const lida = rotulo === 'Lida';
+  return (
+    <span className={`tiques${lida ? ' lida' : ''}`} title={rotulo} role="img" aria-label={rotulo}>
+      {status === 'Queued' ? (
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.3"><circle cx="6" cy="6" r="4.6" /><path d="M6 3.4V6l1.8 1.2" strokeLinecap="round" /></svg>
+      ) : status === 'Sent' ? (
+        <svg width="16" height="11" viewBox="0 0 16 11" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 5.8l2.6 2.6L11.6 2" /></svg>
+      ) : (
+        <svg width="18" height="11" viewBox="0 0 18 11" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M1.5 5.8l2.6 2.6L10.1 2" /><path d="M7.2 8.2l.2.2L13.4 2" /></svg>
+      )}
+    </span>
+  );
+}
+
+const NOME_MIDIA: Record<TipoMidia, string> = { imagem: 'Foto', audio: 'Áudio', video: 'Vídeo', documento: 'Documento', figurinha: 'Figurinha' };
+
+/** Anexo da mensagem. O arquivo é buscado na hora pelo servidor (nada fica guardado). */
+function Midia({ m }: { m: MensagemDTO }) {
+  const md = m.midia!;
+  const [falhou, setFalhou] = useState(false);
+  const src = `/api/mensagens/${m.id}/midia`;
+  const mini = md.temMiniatura ? `/api/mensagens/${m.id}/miniatura` : undefined;
+  if (!md.disponivel || falhou) {
+    return (
+      <div className="midia-indisponivel">
+        {mini && <img src={mini} alt="" className="midia-mini" />}
+        <span>
+          <strong>{NOME_MIDIA[md.tipo]}</strong>{' — '}
+          {md.disponivel ? 'não está mais disponível no WhatsApp. Continua no celular conectado.' : 'abra no celular para ver.'}
+        </span>
+      </div>
+    );
+  }
+  switch (md.tipo) {
+    case 'imagem':
+    case 'figurinha':
+      return (
+        <a className={`midia-imagem${md.tipo === 'figurinha' ? ' figurinha' : ''}`} href={src} target="_blank" rel="noopener" title="Abrir em tamanho real">
+          <img src={src} alt={NOME_MIDIA[md.tipo]} loading="lazy" onError={() => setFalhou(true)}
+            style={mini ? { backgroundImage: `url(${mini})` } : undefined} />
+        </a>
+      );
+    case 'audio':
+      return <audio className="midia-audio" controls preload="none" src={src} onError={() => setFalhou(true)} />;
+    case 'video':
+      return <video className="midia-video" controls preload="none" poster={mini} src={src} onError={() => setFalhou(true)} />;
+    default:
+      return (
+        <a className="midia-doc" href={`${src}?baixar=1`}>
+          <span className="midia-doc-icone" aria-hidden="true">📄</span>
+          <span className="midia-doc-nome">{md.nome ?? 'Documento'}</span>
+          <span className="mudo">{tamanhoArquivo(md.bytes)}</span>
+        </a>
+      );
   }
 }
 
@@ -126,19 +212,81 @@ function Balao({ m }: { m: MensagemDTO }) {
   const classe = m.notaInterna ? 'balao nota' : `balao ${m.direcao}${m.simulada ? ' simulado' : ''}`;
   // Saída real pela interface: mostra o status de entrega em vez de selo de simulação.
   const real = m.direcao === 'saida' && !m.simulada && !m.notaInterna && m.origem === 'interface';
-  const entrega = real ? statusEnvio(m.status) : null;
   return (
-    <div className={classe}>
+    <div className={`${classe}${m.midia ? ' com-midia' : ''}`}>
       {m.notaInterna && <div className="rotulo" style={{ marginBottom: 2 }}>Nota interna — só a equipe vê</div>}
-      {m.texto}
+      {m.midia && <Midia m={m} />}
+      {m.texto && <div className="texto">{m.texto}</div>}
       <div className="rodape">
         {m.simulada && <SeloSimulado texto={m.direcao === 'entrada' ? 'Recebida no simulador' : 'Resposta simulada — não enviada'} />}
-        {entrega && <span className={entrega.falha ? 'status-entrega falha' : 'status-entrega'}>{entrega.texto}</span>}
+        {m.midia?.disponivel && <a className="baixar" href={`/api/mensagens/${m.id}/midia?baixar=1`}>Baixar</a>}
         {m.autorNome && <span>{m.autorNome}</span>}
         <span className="num">{horaMensagem(m.criadoEm)}</span>
+        {real && <StatusEntrega status={m.status} />}
       </div>
     </div>
   );
+}
+
+const LIMITE_ARQUIVO = 16 * 1024 * 1024;
+
+function paraBase64(b: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ''));
+    r.onerror = () => reject(new Error('Não foi possível ler o arquivo.'));
+    r.readAsDataURL(b);
+  });
+}
+
+function formatarDuracao(s: number): string {
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+/** Gravação de áudio pelo microfone do navegador (vai como mensagem de voz). */
+function useGravador(aoConcluir: (blob: Blob, segundos: number) => Promise<void>, aoErro: (msg: string) => void) {
+  const [gravando, setGravando] = useState(false);
+  const [segundos, setSegundos] = useState(0);
+  const rec = useRef<{ mr: MediaRecorder; partes: Blob[]; inicio: number; timer: ReturnType<typeof setInterval>; enviar: boolean } | null>(null);
+
+  function parar(enviar: boolean) {
+    const r = rec.current;
+    if (!r) return;
+    r.enviar = enviar;
+    clearInterval(r.timer);
+    if (r.mr.state !== 'inactive') r.mr.stop();
+  }
+  useEffect(() => () => parar(false), []);
+
+  async function iniciar() {
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      aoErro('Este navegador não grava áudio.');
+      return;
+    }
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      aoErro('Sem acesso ao microfone. Permita o microfone para este site no navegador.');
+      return;
+    }
+    const mr = new MediaRecorder(stream);
+    const atual = { mr, partes: [] as Blob[], inicio: Date.now(), enviar: false, timer: setInterval(() => setSegundos(Math.round((Date.now() - atual.inicio) / 1000)), 500) };
+    rec.current = atual;
+    mr.ondataavailable = (e) => { if (e.data.size > 0) atual.partes.push(e.data); };
+    mr.onstop = () => {
+      stream.getTracks().forEach((t) => t.stop());
+      setGravando(false);
+      rec.current = null;
+      const dur = Math.max(1, Math.round((Date.now() - atual.inicio) / 1000));
+      if (atual.enviar && atual.partes.length) void aoConcluir(new Blob(atual.partes, { type: mr.mimeType || 'audio/webm' }), dur);
+    };
+    mr.start();
+    setSegundos(0);
+    setGravando(true);
+  }
+
+  return { gravando, segundos, iniciar, cancelar: () => parar(false), concluir: async () => parar(true) };
 }
 
 function Thread({ conversaId, aoMudar, painelAberto, alternarPainel }: {
@@ -152,7 +300,38 @@ function Thread({ conversaId, aoMudar, painelAberto, alternarPainel }: {
   const [texto, setTexto] = useState('');
   const [enviando, setEnviando] = useState(false);
   const fim = useRef<HTMLDivElement>(null);
+  const seletorArquivo = useRef<HTMLInputElement>(null);
   const qtd = cv?.mensagens.length ?? 0;
+
+  async function postarArquivo(corpo: { base64: string; mime: string; nome: string | null; legenda?: string | null; voz?: boolean; duracaoS?: number }) {
+    setEnviando(true);
+    try {
+      await api.post(`/api/conversas/${conversaId}/midia`, corpo);
+      await carga.recarregar({ silencioso: true });
+      aoMudar();
+      sinalizarMudanca();
+      return true;
+    } catch (err) {
+      avisar(err instanceof ErroApi ? err.message : 'Não foi possível enviar o arquivo.', { erro: true });
+      return false;
+    } finally {
+      setEnviando(false);
+    }
+  }
+
+  async function enviarArquivo(f: File) {
+    if (f.size > LIMITE_ARQUIVO) {
+      avisar('Arquivo grande demais (máximo 16 MB).', { erro: true });
+      return;
+    }
+    // O texto digitado vira a legenda da foto/vídeo/documento.
+    const ok = await postarArquivo({ base64: await paraBase64(f), mime: f.type || 'application/octet-stream', nome: f.name, legenda: texto.trim() || null });
+    if (ok) setTexto('');
+  }
+
+  const gravacao = useGravador(async (blob, segundos) => {
+    await postarArquivo({ base64: await paraBase64(blob), mime: blob.type || 'audio/webm', nome: null, voz: true, duracaoS: segundos });
+  }, (msg) => avisar(msg, { erro: true }));
   useEffect(() => { fim.current?.scrollIntoView({ block: 'end' }); }, [qtd]);
 
   async function registrar(e?: FormEvent) {
@@ -172,7 +351,7 @@ function Thread({ conversaId, aoMudar, painelAberto, alternarPainel }: {
     }
   }
 
-  async function atualizarConversa(patch: { responsavelId?: string | null; status?: 'aberta' | 'fechada' }) {
+  async function atualizarConversa(patch: { responsavelId?: string | null; status?: 'aberta' | 'fechada'; lida?: boolean }) {
     try {
       const novo = await api.patch<ConversaDetalheDTO>(`/api/conversas/${conversaId}`, patch);
       carga.definir(() => novo);
@@ -190,14 +369,20 @@ function Thread({ conversaId, aoMudar, painelAberto, alternarPainel }: {
       <section className="thread" aria-label={`Conversa com ${nomeOuTelefone(cv.contatoNome, cv.contatoTelefone)}`}>
         <div className="thread-topo">
           <button className="btn btn-fantasma btn-pequeno voltar" onClick={() => definirParametro('c', null)}>Voltar</button>
-          <Avatar nome={cv.contatoNome} />
+          <Avatar nome={cv.contatoNome} contatoId={cv.canalConectado ? cv.contatoId : undefined} grande />
           <div className="quem">
-            <strong>{nomeOuTelefone(cv.contatoNome, cv.contatoTelefone)}</strong>
+            <strong>{nomeOuTelefone(cv.contatoNome, cv.contatoTelefone)} <SeloResultado cv={cv} /></strong>
             <span className="num">{telefone(cv.contatoTelefone)} · {cv.canalNome}</span>
           </div>
           <div className="controles">
             <label className="sr" htmlFor="cv-resp">Responsável pelo atendimento</label>
             <SeletorResponsavelConversa valor={cv.responsavelId} aoMudar={(v) => void atualizarConversa({ responsavelId: v })} />
+            {cv.aguardandoResposta && (
+              <button className="btn btn-pequeno" title="Tira de “Aguardando resposta” sem responder"
+                onClick={() => void atualizarConversa({ lida: true })}>
+                Marcar como lida
+              </button>
+            )}
             <button className="btn btn-pequeno" onClick={() => void atualizarConversa({ status: cv.status === 'aberta' ? 'fechada' : 'aberta' })}>
               {cv.status === 'aberta' ? 'Fechar conversa' : 'Reabrir conversa'}
             </button>
@@ -207,39 +392,67 @@ function Thread({ conversaId, aoMudar, painelAberto, alternarPainel }: {
 
         <div className="mensagens">
           {cv.mensagens.length === 0 && <Vazio titulo="Conversa sem mensagens" texto="Registre uma resposta simulada ou use o simulador para receber uma mensagem." />}
-          {separarPorDia(cv.mensagens).map((g) => (
+          {separarPorDia(linhaDoTempo(cv.mensagens, cv.eventos)).map((g) => (
             <div key={g.dia} style={{ display: 'contents' }}>
               <div className="dia">{g.dia}</div>
-              {g.msgs.map((m) => <Balao key={m.id} m={m} />)}
+              {g.itens.map((it) => it.tipo === 'msg'
+                ? <Balao key={it.m.id} m={it.m} />
+                : <LinhaEvento key={it.e.id} e={it.e} />)}
             </div>
           ))}
           <div ref={fim} />
         </div>
 
-        <form className={`compositor ${modo === 'nota' ? 'modo-nota' : 'modo-simulado'}`} onSubmit={registrar}>
+        {/* A hachura marca só o que é SIMULADO: com o WhatsApp conectado a mensagem sai de verdade. */}
+        <form className={`compositor ${modo === 'nota' ? 'modo-nota' : cv.canalConectado ? '' : 'modo-simulado'}`} onSubmit={registrar}>
           <div className="modos" role="group" aria-label="Tipo de registro">
             <button type="button" aria-pressed={modo === 'simulada'} onClick={() => setModo('simulada')}>
               {cv.canalConectado ? 'Mensagem' : 'Resposta simulada'}
             </button>
             <button type="button" className="nota" aria-pressed={modo === 'nota'} onClick={() => setModo('nota')}>Nota interna</button>
           </div>
+          {gravacao.gravando && modo !== 'nota' ? (
+            <div className="linha gravando">
+              <span className="ponto-gravando" aria-hidden="true" />
+              <span className="num">Gravando áudio… {formatarDuracao(gravacao.segundos)}</span>
+              <button type="button" className="btn" onClick={gravacao.cancelar}>Cancelar</button>
+              <button type="button" className="btn btn-primario" onClick={() => void gravacao.concluir()}>Enviar áudio</button>
+            </div>
+          ) : (
           <div className="linha">
+            {cv.aceitaMidia && modo !== 'nota' && (
+              <>
+                <input ref={seletorArquivo} type="file" hidden onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = '';
+                  if (f) void enviarArquivo(f);
+                }} />
+                <button type="button" className="btn btn-icone" title="Anexar foto, vídeo ou documento" aria-label="Anexar arquivo"
+                  disabled={enviando} onClick={() => seletorArquivo.current?.click()}>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21.4 11.1l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5" /></svg>
+                </button>
+              </>
+            )}
             <label className="sr" htmlFor="compor">{modo === 'nota' ? 'Escrever nota interna' : 'Escrever mensagem'}</label>
             <textarea id="compor" className="entrada" value={texto} onChange={(e) => setTexto(e.target.value)}
               placeholder={modo === 'nota' ? 'Anotação para a equipe…' : cv.canalConectado ? 'Escreva a mensagem…' : 'Escreva a resposta…'}
               onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void registrar(); }} />
-            <button type="submit" className={`btn ${modo === 'nota' ? '' : 'btn-primario'}`} disabled={enviando || !texto.trim()}>
-              {modo === 'nota' ? 'Salvar nota' : cv.canalConectado ? 'Enviar' : 'Registrar resposta'}
-            </button>
+            {cv.aceitaMidia && modo !== 'nota' && !texto.trim() ? (
+              <button type="button" className="btn btn-primario btn-icone" title="Gravar áudio" aria-label="Gravar áudio"
+                disabled={enviando} onClick={() => void gravacao.iniciar()}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v4" /></svg>
+              </button>
+            ) : (
+              <button type="submit" className={`btn ${modo === 'nota' ? '' : 'btn-primario'}`} disabled={enviando || !texto.trim()}>
+                {modo === 'nota' ? 'Salvar nota' : cv.canalConectado ? 'Enviar' : 'Registrar resposta'}
+              </button>
+            )}
           </div>
-          <div className="aviso">
-            {modo === 'nota'
-              ? 'A nota fica só no CRM e não conta como resposta ao lead.'
-              : cv.canalConectado
-                ? 'Enviada de verdade pelo WhatsApp conectado.'
-                : 'Fica registrada no CRM como simulada. Nada é enviado pelo WhatsApp.'}
-            {' '}Ctrl+Enter {modo === 'nota' ? 'registra' : cv.canalConectado ? 'envia' : 'registra'}.
-          </div>
+          )}
+          {modo === 'nota' && <div className="aviso">A nota fica só no CRM e não conta como resposta ao lead.</div>}
+          {modo !== 'nota' && !cv.canalConectado && (
+            <div className="aviso">Fica registrada no CRM como simulada. Nada é enviado pelo WhatsApp. Ctrl+Enter registra.</div>
+          )}
         </form>
       </section>
 

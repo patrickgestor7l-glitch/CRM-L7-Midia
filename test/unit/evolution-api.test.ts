@@ -34,7 +34,7 @@ describe('traduzir evolution api', () => {
   test('texto estendido, legenda de imagem e @lid com número real', () => {
     assert.equal(msg(traduzirEventoEvolutionApi(up({}, { message: { extendedTextMessage: { text: 'link' } } }))).text, 'link');
     const img = msg(traduzirEventoEvolutionApi(up({}, { message: { imageMessage: { caption: 'foto' } } })));
-    assert.equal(img.messageType, 'image');
+    assert.equal(img.messageType, 'imagem');
     assert.equal(img.text, 'foto');
     assert.equal(msg(traduzirEventoEvolutionApi(up({ remoteJid: '9@lid', remoteJidAlt: '5511777@s.whatsapp.net' }))).chatid, '5511777@s.whatsapp.net');
   });

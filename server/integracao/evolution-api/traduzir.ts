@@ -42,6 +42,7 @@ const TIPOS: Record<string, string> = {
   locationMessage: 'location',
 };
 const IGNORAR_NO_TIPO = new Set(['messageContextInfo', 'senderKeyDistributionMessage', 'base64']);
+// documentWithCaptionMessage é tratado à parte (o documento vem embrulhado).
 
 function tipoETexto(m: Obj | null): { tipo: string | null; texto: string | null } {
   if (!m) return { tipo: null, texto: null };
@@ -54,6 +55,67 @@ function tipoETexto(m: Obj | null): { tipo: string | null; texto: string | null 
     return { tipo: TIPOS[campo] ?? campo, texto: str((valor as Obj)['caption']) };
   }
   return { tipo: null, texto: null };
+}
+
+/** Tipos de mídia que o CRM mostra no painel (vocabulário do banco). */
+const MIDIA: Record<string, string> = {
+  imageMessage: 'imagem',
+  videoMessage: 'video',
+  audioMessage: 'audio',
+  documentMessage: 'documento',
+  stickerMessage: 'figurinha',
+  ptvMessage: 'video',
+};
+
+/**
+ * Bytes de um campo binário do proto, venha como base64, como
+ * `{type:'Buffer',data:[...]}` ou como `{"0":12,"1":34,...}` (Uint8Array serializado).
+ */
+export function bytesDe(v: unknown): Buffer | null {
+  if (typeof v === 'string' && v.length > 0) {
+    const b = Buffer.from(v, 'base64');
+    return b.length > 0 ? b : null;
+  }
+  const o = obj(v);
+  if (!o) return null;
+  if (Array.isArray(o['data'])) return Buffer.from(o['data'] as number[]);
+  const chaves = Object.keys(o);
+  if (chaves.length > 0 && chaves.every((k) => /^\d+$/.test(k))) {
+    return Buffer.from(chaves.map((k) => Number(o[k])));
+  }
+  return null;
+}
+
+const numero = (v: unknown): number | null => {
+  const n = typeof v === 'string' ? Number(v) : typeof v === 'number' ? v : obj(v) && typeof (v as Obj)['low'] === 'number' ? (v as Obj)['low'] as number : NaN;
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null;
+};
+
+/**
+ * Metadados da mídia + a REFERÊNCIA para buscar o arquivo depois. Nunca o
+ * arquivo: só a miniatura que o WhatsApp já manda (poucos KB).
+ */
+function midiaDe(key: Obj, m: Obj | null): Obj | undefined {
+  if (!m) return undefined;
+  for (const [campo, tipo] of Object.entries(MIDIA)) {
+    const bloco = obj(m[campo]);
+    if (!bloco) continue;
+    const mini = bytesDe(bloco['jpegThumbnail']);
+    const { jpegThumbnail: _j, thumbnail: _t, ...semMini } = bloco;
+    return {
+      tipo,
+      mime: str(bloco['mimetype']) ?? undefined,
+      nome: str(bloco['fileName']) ?? str(bloco['title']) ?? undefined,
+      bytes: numero(bloco['fileLength']) ?? undefined,
+      duracaoS: numero(bloco['seconds']) ?? undefined,
+      miniatura: mini && mini.length <= 65536 ? mini.toString('base64') : undefined,
+      ref: {
+        key: { id: str(key['id']), remoteJid: str(key['remoteJid']) ?? undefined, fromMe: key['fromMe'] === true },
+        message: { [campo]: semMini },
+      },
+    };
+  }
+  return undefined;
 }
 
 /** Vocabulário de status da Evolution API → o do CRM (monotônico, ver status.ts). */
@@ -85,7 +147,12 @@ export function traduzirEventoEvolutionApi(bruto: Obj): EventoTraduzido {
       // Contato @lid: se o aparelho informou o número real, usa esse.
       const alt = str(key['remoteJidAlt']);
       if (chat.endsWith('@lid') && alt && alt.endsWith('@s.whatsapp.net')) chat = alt;
-      const { tipo, texto } = tipoETexto(obj(data['message']));
+      const blocoMsg = obj(data['message']);
+      const { tipo, texto } = tipoETexto(blocoMsg);
+      // Documento com legenda chega embrulhado em documentWithCaptionMessage.message.
+      const embrulhado = obj(obj(blocoMsg?.['documentWithCaptionMessage'])?.['message']);
+      const midia = midiaDe(key, embrulhado ?? blocoMsg);
+      const textoFinal = texto ?? str(obj(embrulhado?.['documentMessage'])?.['caption']);
       const ts = data['messageTimestamp'];
       const message: Obj = {
         id,
@@ -96,8 +163,10 @@ export function traduzirEventoEvolutionApi(bruto: Obj): EventoTraduzido {
         senderName: fromMe ? undefined : (str(data['pushName']) ?? undefined),
         fromMe,
         isGroup: chat.endsWith('@g.us'),
-        messageType: tipo ?? str(data['messageType']) ?? undefined,
-        text: texto ?? undefined,
+        messageType: midia ? String(midia['tipo']) : (tipo ?? str(data['messageType']) ?? undefined),
+        text: textoFinal ?? undefined,
+        // Metadados + referência da mídia (o arquivo é buscado na hora, quando alguém abre).
+        midia,
         // A Evolution API entrega segundos; o formato interno usa milissegundos.
         messageTimestamp: typeof ts === 'number' && ts > 0 ? (ts < 1e12 ? ts * 1000 : ts) : undefined,
         // Anúncio Click-to-WhatsApp: contextInfo (se houver) segue para a extração de atribuição.

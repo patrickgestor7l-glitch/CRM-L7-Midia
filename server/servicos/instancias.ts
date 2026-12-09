@@ -17,7 +17,7 @@ import { cifrarCredencial, decifrarCredencial, hashSegredo } from '../lib/crypto
 import { ErroHttp, naoEncontrado } from '../http/roteador.ts';
 import {
   conectarProvedor, criarInstanciaProvedor, desconectarProvedor, ehProvedorReal,
-  mapearStatusUazapi, provedorConfigurado, provedorParaNovasConexoes, statusProvedor,
+  mapearStatusUazapi, provedorConfigurado, provedorParaNovasConexoes, qrAtualProvedor, statusProvedor,
   type ConfigProvedores, type Provedor,
 } from './provedores.ts';
 
@@ -183,6 +183,24 @@ export async function reconectarWhatsApp(
 
   const qrcode = await conectarProvedor(cred.provedor, cfgs, cred);
   return { qrcode, statusConexao: 'conectando' };
+}
+
+/**
+ * QR code vigente enquanto a conexão está em andamento. Não reinicia o
+ * pareamento: só lê o QR atual (o WhatsApp o troca a cada poucos segundos).
+ */
+export async function qrcodeWhatsApp(
+  c: Cliente,
+  cfgs: ConfigProvedores,
+  chaveMestra: Buffer,
+): Promise<ConexaoDTO> {
+  const inst = await obterInstanciaAtiva(c);
+  if (!inst) throw naoEncontrado('Nenhuma instância WhatsApp ativa.');
+  const statusConexao = String(inst['status_conexao'] ?? 'desconectado');
+  if (statusConexao !== 'conectando') return { qrcode: null, statusConexao };
+  const cred = credenciaisDaInstancia(inst, cfgs, chaveMestra);
+  const qrcode = await qrAtualProvedor(cred.provedor, cfgs, cred).catch(() => null);
+  return { qrcode, statusConexao };
 }
 
 /**

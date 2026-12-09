@@ -34,6 +34,9 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
   instância real.** Atenção: Evolution API ≠ Evolution Go (produtos e APIs
   diferentes). A Evolution API autentica o webhook por cabeçalho `x-crm-token`
   (configurado na criação da instância), não pelo corpo.
+- **Primeiro teste REAL com a Evolution API deu certo (10/12/2026):** Patrick
+  conectou o número dele, recebeu mensagem de texto de outro número, o lead e o
+  contato foram criados. Envio pelo CRM ainda não confirmado por ele.
 - **WhatsApp real (envio E recebimento) está implementado e testado** —
   não é só o self-service de conectar/desconectar: a mensagem que o
   atendente manda pela caixa de entrada **sai de verdade** pelo WhatsApp
@@ -53,7 +56,7 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
   foram preservados, então restyle se faz lá, sem mexer nas telas. **A
   hachura que marca o que é simulado é trava de honestidade do produto:
   não remova.** Proposta aprovada pelo Patrick antes de aplicar.
-- **119 testes de integração contra Postgres real, 0 falhas; 78
+- **140 testes de integração contra Postgres real, 0 falhas; 89
   unitários; 12/12 no e2e.** Rode `npm run verificar` antes de
   considerar qualquer entrega terminada. Dois bugs que faziam a
   verificação mentir já foram corrigidos (09/12/2026): o `spawn` do
@@ -79,6 +82,22 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
   `L7Midianet`, certresolver `letsencryptresolver`.
 
 ### Pendências de maior prioridade, nesta ordem
+0. **Lote de 10/12/2026 implementado, aguardando deploy e teste real do
+   Patrick:** QR que se renova sozinho (rota `GET /api/whatsapp/qrcode`);
+   mídia recebida e enviada (imagem, áudio, vídeo, documento, áudio gravado no
+   navegador); foto de perfil; histórico de etapa/ganho/perda dentro da conversa;
+   selo de ganho/perdido/"já é cliente"; "Marcar como lida" (`conversa.lida_em`);
+   tiques no padrão do WhatsApp; sem hachura no campo quando o canal é real.
+   **Mídia e foto só pela Evolution API** (Uazapi/Evolution Go mostram o aviso
+   "abra no celular"). Testado só com mock da Evolution API.
+   **Decisão do Patrick: o CRM NÃO guarda arquivos de mídia na VPS.** Guarda
+   metadados + referência (`mensagem.midia_ref`) + miniatura do WhatsApp (≤64 KB)
+   e busca o arquivo na hora (`/chat/getBase64FromMediaMessage`), com cópia
+   temporária de 24 h e teto de 512 MB (`server/lib/cache-temporario.ts`,
+   `MIDIA_CACHE_DIR`). Arquivo enviado fica em `mensagem_anexo_envio` só até sair.
+   Foto de perfil: só o endereço em `contato_foto`. Não reverter essa decisão
+   sem falar com ele. Limite: arquivo antigo pode sumir do WhatsApp (a tela
+   mostra miniatura + aviso; a Evolution tenta pedir de novo ao celular).
 1. Patrick executar `deploy/GUIA-DEPLOY-PORTAINER.md` (ação dele, não do
    código): criar o DNS do subdomínio e a stack no Portainer, confirmar
    que o CRM responde em https://crm.agencial7midia.com.br.
@@ -86,7 +105,7 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
    iniciado).
 3. C-12 — registro de eventos de conversão (ainda não iniciado).
 4. CI rodando a suíte de integração a cada commit.
-5. Mídia (áudio/imagem/documento) no WhatsApp real — hoje só texto.
+5. Mídia pela Uazapi e pela Evolution Go (hoje só pela Evolution API).
 6. Iniciar conversa "do zero" com um número que nunca mandou mensagem —
    hoje o envio real só responde quem já está numa conversa existente.
 
@@ -168,14 +187,14 @@ npm run demo             # roda local, Postgres embutido, dados de demo
 npm run demo:reset       # idem, zerando os dados
 npm run typecheck        # tsc --noEmit (backend + frontend)
 npm run test:unit        # testes unitários
-npm run test:integracao  # 119 testes contra Postgres real — rode sempre
+npm run test:integracao  # 140 testes contra Postgres real — rode sempre
 npm run test:e2e         # roteiro no Chromium
 npm run verificar        # typecheck + test + e2e — rode antes de entregar
 ```
 
 ### Antes de qualquer entrega
 1. `npm run typecheck` limpo.
-2. `npm run test:integracao` verde (119 testes hoje — se você adicionar
+2. `npm run test:integracao` verde (140 testes hoje — se você adicionar
    funcionalidade, adicione teste; se o número cair, pare e investigue).
 3. Se mudou frontend: `npx vite build web --emptyOutDir` sem erro.
 4. Revisar `git diff` antes de commitar — nenhum `.env`, nenhum token.

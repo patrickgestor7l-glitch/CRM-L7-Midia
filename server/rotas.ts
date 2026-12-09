@@ -22,12 +22,44 @@ import { cutucarEnvio } from './servicos/envio.ts';
 import { exigirTelefone } from './servicos/contatos.ts';
 import {
   cadastrarInstancia, conectarWhatsApp, desconectarWhatsApp, listarInstancias,
-  reconectarWhatsApp, removerInstancia, statusWhatsApp,
+  qrcodeWhatsApp, reconectarWhatsApp, removerInstancia, statusWhatsApp,
 } from './servicos/instancias.ts';
 import type { ConfigUazapi } from './servicos/uazapi-client.ts';
 import type { ConfigEvolutionGo } from './integracao/evolution-go/cliente.ts';
 import type { ConfigEvolutionApi } from './integracao/evolution-api/cliente.ts';
 import { algumProvedorConfigurado, type ConfigProvedores, type Provedor } from './servicos/provedores.ts';
+import {
+  arquivoDaMensagem, exibivel, fotoDoContato, LIMITE_ENVIO_BYTES, mimeBase, miniaturaDaMensagem, type Arquivo,
+} from './servicos/midia.ts';
+import type { AnexoEnvio } from './servicos/conversas.ts';
+
+/** Nome de arquivo seguro para o cabeçalho de download. */
+function disposicao(tipo: 'inline' | 'attachment', nome: string | null): string {
+  const limpo = (nome ?? 'arquivo').replace(/[\r\n"\\/]/g, '_').slice(0, 150) || 'arquivo';
+  const ascii = limpo.replace(/[^\x20-\x7e]/g, '_');
+  return `${tipo}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(limpo)}`;
+}
+
+/** Arquivo para o navegador: só tipos seguros são exibidos; o resto vira download. */
+function respostaArquivo(a: Arquivo, baixar: boolean, cache: string) {
+  const mostrar = !baixar && exibivel(a.mime);
+  return {
+    binario: a.dados,
+    headers: {
+      'Content-Type': mostrar ? a.mime : 'application/octet-stream',
+      'Content-Disposition': disposicao(mostrar ? 'inline' : 'attachment', a.nome),
+      'Cache-Control': cache,
+    },
+  };
+}
+
+/** Tipo de envio decidido pelo SERVIDOR a partir do formato do arquivo. */
+function tipoDeEnvio(mime: string, voz: boolean): AnexoEnvio['tipo'] {
+  if (voz || mime.startsWith('audio/')) return 'audio';
+  if (mime === 'image/jpeg' || mime === 'image/png') return 'imagem';
+  if (mime === 'video/mp4' || mime === 'video/3gpp') return 'video';
+  return 'documento';
+}
 
 export interface OpcoesRotas {
   cookieSeguro: boolean;
@@ -45,6 +77,8 @@ export interface OpcoesRotas {
   evolutionApi?: ConfigEvolutionApi;
   /** Provedor das NOVAS conexões quando os dois estão configurados. */
   provedorPadrao?: Provedor;
+  /** Só para testes: substitui o download da foto de perfil (servidores do WhatsApp). */
+  buscarFoto?: (url: string) => Promise<Buffer | null>;
 }
 
 const uuid = z.string().uuid();
@@ -157,7 +191,11 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
 
   r.patch('/api/conversas/:id', async (c) => {
     const ctx = ctxDe(c);
-    const d = z.object({ responsavelId: uuid.nullable().optional(), status: z.enum(['aberta', 'fechada']).optional() }).strict().parse(c.corpo);
+    const d = z.object({
+      responsavelId: uuid.nullable().optional(),
+      status: z.enum(['aberta', 'fechada']).optional(),
+      lida: z.boolean().optional(),
+    }).strict().parse(c.corpo);
 
     // Atendente só pode atribuir conversa para si próprio
     if (d.responsavelId !== undefined) {
@@ -180,7 +218,59 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
     return { status: 201, corpo: resultado.mensagem };
   });
 
+  // Envio de arquivo/áudio: o arquivo vem em base64 dentro do JSON (mantém a
+  // proteção CSRF de "só JSON"). Teto: 16 MB de arquivo.
+  r.post('/api/conversas/:id/midia', async (c) => {
+    const ctx = ctxDe(c);
+    const d = z.object({
+      // O teto real é conferido nos bytes (413) e no limite de corpo desta rota.
+      base64: z.string().min(1),
+      mime: z.string().max(120),
+      nome: z.string().trim().max(200).nullable().optional(),
+      legenda: z.string().trim().max(1000).nullable().optional(),
+      voz: z.boolean().optional(),
+      duracaoS: z.number().int().min(0).max(36000).nullable().optional(),
+    }).strict().parse(c.corpo);
+    const mime = mimeBase(d.mime) ?? 'application/octet-stream';
+    const dados = Buffer.from(d.base64, 'base64');
+    if (dados.length === 0) throw new ErroHttp(400, 'arquivo_vazio', 'O arquivo está vazio.');
+    if (dados.length > LIMITE_ENVIO_BYTES) throw new ErroHttp(413, 'arquivo_grande', 'Arquivo grande demais (máximo 16 MB).');
+    const tipo = tipoDeEnvio(mime, d.voz === true);
+    const envioRealHabilitado = Boolean(algumProvedorConfigurado(provedoresAtuais()) && o.chaveMestra);
+    const resultado = await comTenant(ctx, (db) => registrarMensagem(db, id(c), {
+      texto: tipo === 'audio' ? null : (d.legenda || null),
+      notaInterna: false,
+      midia: { tipo, mime, nome: d.nome || null, dados, duracaoS: d.duracaoS ?? null },
+    }, ctx.usuarioId!, { envioRealHabilitado }));
+    if (resultado.enfileirada) cutucarEnvio();
+    return { status: 201, corpo: resultado.mensagem };
+  }, { maxBytes: 23 * 1024 * 1024 });
+
+  // Arquivo de uma mensagem, buscado na hora no provedor (cópia temporária de 24 h).
+  r.get('/api/mensagens/:id/midia', async (c) => {
+    const a = await arquivoDaMensagem(ctxDe(c), id(c), provedoresAtuais(), o.chaveMestra);
+    return respostaArquivo(a, c.url.searchParams.get('baixar') === '1', 'private, max-age=86400');
+  });
+
+  r.get('/api/mensagens/:id/miniatura', async (c) => {
+    const mini = await miniaturaDaMensagem(ctxDe(c), id(c));
+    return respostaArquivo({ dados: mini, mime: 'image/jpeg', nome: 'miniatura.jpg' }, false, 'private, max-age=604800');
+  });
+
   // ───────────────────────── Contatos ─────────────────────────
+
+  r.get('/api/contatos/:id/foto', async (c) => {
+    try {
+      const a = await fotoDoContato(ctxDe(c), id(c), provedoresAtuais(), o.chaveMestra, { buscarFoto: o.buscarFoto });
+      return respostaArquivo(a, false, 'private, max-age=86400');
+    } catch (e) {
+      // Sem foto: 404 com cache curto, para a lista não perguntar de novo a cada atualização.
+      if (e instanceof ErroHttp && e.status === 404) {
+        return { status: 404, binario: Buffer.alloc(0), headers: { 'Cache-Control': 'private, max-age=3600', 'Content-Type': 'image/jpeg' } };
+      }
+      throw e;
+    }
+  });
 
   const camposContato = {
     nome: z.string().trim().max(200).nullable().optional(),
@@ -367,6 +457,13 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
     return {
       corpo: await comTenant(ctx, (db) => statusWhatsApp(db, cfg, o.chaveMestra)),
     };
+  });
+
+  r.get('/api/whatsapp/qrcode', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'conectar o WhatsApp');
+    const { cfg, chaveMestra } = exigirProvedores();
+    return { corpo: await comTenant(ctx, (db) => qrcodeWhatsApp(db, cfg, chaveMestra)) };
   });
 
   r.post('/api/whatsapp/reconectar', async (c) => {

@@ -179,10 +179,22 @@ export function CampoDinheiro({ id, rotulo, valor, aoMudar, aoSair, dica }: {
 
 // ─────────────────────────── Pequenos ───────────────────────────
 
-export function Avatar({ nome }: { nome: string | null }) {
-  return nome
-    ? <span className="avatar" aria-hidden="true">{iniciais(nome)}</span>
-    : <span className="avatar avatar-vazio" aria-hidden="true">–</span>;
+/**
+ * Iniciais do contato; com `contatoId`, mostra por cima a foto de perfil do
+ * WhatsApp (buscada na hora pelo servidor). Sem foto, ficam as iniciais.
+ */
+export function Avatar({ nome, contatoId, grande }: { nome: string | null; contatoId?: string; grande?: boolean }) {
+  const [semFoto, setSemFoto] = useState(false);
+  useEffect(() => setSemFoto(false), [contatoId]);
+  const classe = `avatar${nome ? '' : ' avatar-vazio'}${grande ? ' avatar-g' : ''}`;
+  const letras = nome ? iniciais(nome) : '–';
+  if (!contatoId || semFoto) return <span className={classe} aria-hidden="true">{letras}</span>;
+  return (
+    <span className={`${classe} avatar-foto`} aria-hidden="true">
+      {letras}
+      <img src={`/api/contatos/${contatoId}/foto`} alt="" loading="lazy" onError={() => setSemFoto(true)} />
+    </span>
+  );
 }
 
 export function SeloStatus({ status }: { status: StatusComercial }) {

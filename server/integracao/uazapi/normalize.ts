@@ -29,7 +29,9 @@ function bool(v: unknown): boolean {
  * Também remove o `token` da instância: o provedor o envia no corpo, e ele não
  * tem por que ser persistido numa tabela de diagnóstico.
  */
-const CHAVES_A_REMOVER = new Set(['token', 'instancetoken', 'apikey', 'text', 'caption', 'body', 'transcription']);
+// `midia` leva a referência do arquivo no provedor (chaves de download): vive em
+// mensagem.midia_ref, não no payload de diagnóstico.
+const CHAVES_A_REMOVER = new Set(['token', 'instancetoken', 'apikey', 'text', 'caption', 'body', 'transcription', 'midia', 'mediakey', 'jpegthumbnail']);
 
 export function sanitizarPayload(payload: unknown, profundidade = 0): unknown {
   if (profundidade > 12) return '[DEPTH]';
@@ -62,6 +64,52 @@ export interface MensagemNormalizada {
   status: EstadoMensagem | null;
   /** ISO 8601. O provedor entrega ms Unix; convertido aqui (DEC-18: UTC). */
   timestampProvedor: string | null;
+  midia: MidiaNormalizada | null;
+}
+
+export type TipoMidia = 'imagem' | 'audio' | 'video' | 'documento' | 'figurinha';
+
+export interface MidiaNormalizada {
+  tipo: TipoMidia;
+  mime: string | null;
+  nome: string | null;
+  bytes: number | null;
+  duracaoS: number | null;
+  /** Miniatura JPEG (bytes), só se veio do provedor e é pequena. */
+  miniatura: Buffer | null;
+  /** Referência para buscar o arquivo no provedor; null = o provedor não permite. */
+  ref: Record<string, unknown> | null;
+}
+
+const TIPOS_MIDIA = new Set<TipoMidia>(['imagem', 'audio', 'video', 'documento', 'figurinha']);
+
+/** Tipo de mensagem do provedor (vários vocabulários) → tipo de mídia do CRM. */
+export function tipoMidiaDe(tipo: string | null): TipoMidia | null {
+  if (!tipo) return null;
+  const t = tipo.toLowerCase().replace(/message$/, '');
+  if (TIPOS_MIDIA.has(t as TipoMidia)) return t as TipoMidia;
+  return ({ image: 'imagem', audio: 'audio', ptt: 'audio', voice: 'audio', video: 'video', ptv: 'video',
+    document: 'documento', sticker: 'figurinha' } as Record<string, TipoMidia>)[t] ?? null;
+}
+
+function normalizarMidia(v: unknown, tipoMsg: string | null): MidiaNormalizada | null {
+  const o = v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  const tipo = tipoMidiaDe(str(o?.['tipo']) ?? tipoMsg);
+  if (!tipo) return null;
+  const n = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? Math.floor(x) : null);
+  const mime = str(o?.['mime']);
+  const mini = str(o?.['miniatura']);
+  const buf = mini ? Buffer.from(mini, 'base64') : null;
+  const ref = o?.['ref'];
+  return {
+    tipo,
+    mime: mime && /^[\w.+-]+\/[\w.+-]+/.test(mime) ? mime.slice(0, 120) : null,
+    nome: str(o?.['nome'])?.slice(0, 200) ?? null,
+    bytes: n(o?.['bytes']),
+    duracaoS: n(o?.['duracaoS']),
+    miniatura: buf && buf.length > 0 && buf.length <= 65536 ? buf : null,
+    ref: ref && typeof ref === 'object' && !Array.isArray(ref) ? (ref as Record<string, unknown>) : null,
+  };
 }
 
 export type ResultadoNormalizacaoMensagem =
@@ -109,6 +157,7 @@ export function normalizarMensagem(m: UazapiMessage | undefined): ResultadoNorma
       texto: str(m.text),
       status,
       timestampProvedor,
+      midia: normalizarMidia((m as unknown as Record<string, unknown>)['midia'], str(m.messageType)),
     },
   };
 }
