@@ -53,7 +53,35 @@ async function chamar<T>(metodo: string, caminho: string, corpo?: unknown): Prom
   return json as T;
 }
 
+/** POST que devolve um arquivo (ex.: exportação): dispara o download no navegador. */
+async function baixar(caminho: string, corpo: unknown, nomePadrao: string): Promise<void> {
+  let r: Response;
+  try {
+    r = await fetch(caminho, {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo),
+    });
+  } catch {
+    throw new ErroApi(0, { erro: 'sem_conexao', mensagem: 'Sem conexão com o servidor. Verifique se o CRM está rodando.' });
+  }
+  if (!r.ok) {
+    if (r.status === 401) aoPerderSessao?.();
+    const t = await r.text();
+    throw new ErroApi(r.status, (t ? JSON.parse(t) : {}) as Partial<ErroApiDTO>);
+  }
+  const nome = /filename="([^"]+)"/.exec(r.headers.get('content-disposition') ?? '')?.[1] ?? nomePadrao;
+  const url = URL.createObjectURL(await r.blob());
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = nome;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
 export const api = {
+  baixar,
   get: <T>(c: string) => chamar<T>('GET', c),
   post: <T>(c: string, corpo: unknown = {}) => chamar<T>('POST', c, corpo),
   patch: <T>(c: string, corpo: unknown) => chamar<T>('PATCH', c, corpo),

@@ -11,7 +11,9 @@ import { ErroHttp, Roteador, type Ctx } from './http/roteador.ts';
 import { autenticar, cookieExpirado, cookieSessao, encerrarSessao } from './auth/sessao.ts';
 import { RateLimiter } from './integracao/uazapi/webhook-auth.ts';
 import { listarUsuarios, pipelinePadrao } from './servicos/funil.ts';
-import { atualizarContato, criarContato, listarContatos, obterContato } from './servicos/contatos.ts';
+import {
+  atualizarContato, criarContato, excluirContatos, exportarContatos, importarContatos, listarContatos, moverContatosParaEtapa, obterContato,
+} from './servicos/contatos.ts';
 import {
   abrirConversaDoContato, atualizarConversa, jidDeTelefone, listarConversas, obterConversa,
   obterInstanciaSimulador, registrarMensagem, type Aba,
@@ -295,6 +297,46 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
     const d = z.object({ ...camposContato, telefone: z.string().min(1).max(40).optional() }).strict().parse(c.corpo);
     return { corpo: await comTenant(ctx, (db) => atualizarContato(db, id(c), d)) };
   });
+
+  // Ações em massa: só administração/supervisão (o atendente não edita contatos).
+  const listaIds = z.array(uuid).min(1, 'Selecione ao menos um contato.').max(1000, 'Selecione no máximo 1000 contatos por vez.');
+
+  r.post('/api/contatos/excluir', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'apagar contatos');
+    const d = z.object({ ids: listaIds }).strict().parse(c.corpo);
+    return { corpo: await comTenant(ctx, (db) => excluirContatos(db, [...new Set(d.ids)])) };
+  });
+
+  r.post('/api/contatos/mover-etapa', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'mover contatos de etapa');
+    const d = z.object({ ids: listaIds, etapaId: uuid }).strict().parse(c.corpo);
+    return { corpo: await comTenant(ctx, (db) => moverContatosParaEtapa(db, [...new Set(d.ids)], d.etapaId, ctx.usuarioId ?? null)) };
+  });
+
+  r.post('/api/contatos/exportar', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'exportar contatos');
+    const d = z.object({ ids: listaIds.optional(), busca: z.string().max(100).optional() }).strict().parse(c.corpo);
+    const csv = await comTenant(ctx, (db) => exportarContatos(db, d));
+    const hoje = new Date().toISOString().slice(0, 10);
+    return {
+      binario: Buffer.from(csv, 'utf8'),
+      headers: {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': disposicao('attachment', `contatos-${hoje}.csv`),
+        'Cache-Control': 'no-store',
+      },
+    };
+  });
+
+  r.post('/api/contatos/importar', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'importar contatos');
+    const d = z.object({ csv: z.string().min(1, 'Arquivo vazio.') }).strict().parse(c.corpo);
+    return { corpo: await comTenant(ctx, (db) => importarContatos(db, d.csv)) };
+  }, { maxBytes: 8 * 1024 * 1024 });
 
   r.post('/api/contatos/:id/conversa', async (c) => ({
     corpo: { conversaId: await comTenant(ctxDe(c), (db) => abrirConversaDoContato(db, id(c))) },

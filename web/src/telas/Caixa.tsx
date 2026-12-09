@@ -168,7 +168,7 @@ function StatusEntrega({ status }: { status: string | null }) {
 const NOME_MIDIA: Record<TipoMidia, string> = { imagem: 'Foto', audio: 'Áudio', video: 'Vídeo', documento: 'Documento', figurinha: 'Figurinha' };
 
 /** Anexo da mensagem. O arquivo é buscado na hora pelo servidor (nada fica guardado). */
-function Midia({ m }: { m: MensagemDTO }) {
+function Midia({ m, abrir }: { m: MensagemDTO; abrir?: (id: string) => void }) {
   const md = m.midia!;
   const [falhou, setFalhou] = useState(false);
   const src = `/api/mensagens/${m.id}/midia`;
@@ -188,7 +188,12 @@ function Midia({ m }: { m: MensagemDTO }) {
     case 'imagem':
     case 'figurinha':
       return (
-        <a className={`midia-imagem${md.tipo === 'figurinha' ? ' figurinha' : ''}`} href={src} target="_blank" rel="noopener" title="Abrir em tamanho real">
+        <a className={`midia-imagem${md.tipo === 'figurinha' ? ' figurinha' : ''}`} href={src} target="_blank" rel="noopener" title="Abrir"
+          onClick={(e) => {
+            if (!abrir || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+            e.preventDefault();
+            abrir(m.id);
+          }}>
           <img src={src} alt={NOME_MIDIA[md.tipo]} loading="lazy" onError={() => setFalhou(true)}
             style={mini ? { backgroundImage: `url(${mini})` } : undefined} />
         </a>
@@ -208,14 +213,77 @@ function Midia({ m }: { m: MensagemDTO }) {
   }
 }
 
-function Balao({ m }: { m: MensagemDTO }) {
+/** Visualizador de fotos no estilo do WhatsApp Web: topo com quem enviou, setas e miniaturas embaixo. */
+function Visualizador({ cv, inicial, fechar }: { cv: ConversaDetalheDTO; inicial: string; fechar: () => void }) {
+  const fotos = cv.mensagens.filter((m) => m.midia?.disponivel && m.midia.tipo === 'imagem');
+  const [atual, setAtual] = useState(inicial);
+  const i = Math.max(0, fotos.findIndex((m) => m.id === atual));
+  const m = fotos[i];
+  const ir = (d: number) => { const n = fotos[i + d]; if (n) setAtual(n.id); };
+  const faixa = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    function tecla(e: KeyboardEvent) {
+      if (e.key === 'Escape') fechar();
+      else if (e.key === 'ArrowLeft') ir(-1);
+      else if (e.key === 'ArrowRight') ir(1);
+    }
+    window.addEventListener('keydown', tecla);
+    return () => window.removeEventListener('keydown', tecla);
+  });
+  useEffect(() => {
+    faixa.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }, [atual]);
+  if (!m) return null;
+  const doContato = m.direcao === 'entrada';
+  const quem = doContato ? nomeOuTelefone(cv.contatoNome, cv.contatoTelefone) : (m.autorNome ?? 'Você');
+  const quando = new Date(m.criadoEm);
+  const hoje = quando.toDateString() === new Date().toDateString();
+  const hora = quando.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  const data = hoje ? `Hoje às ${hora}` : `${quando.toLocaleDateString('pt-BR')} às ${hora}`;
+  const src = `/api/mensagens/${m.id}/midia`;
+  return (
+    <div className="visualizador" role="dialog" aria-modal="true" aria-label="Foto da conversa">
+      <header className="visualizador-topo">
+        <Avatar nome={doContato ? cv.contatoNome : quem} contatoId={doContato && cv.canalConectado ? cv.contatoId : undefined} grande />
+        <div className="visualizador-quem">
+          <strong>{quem}</strong>
+          <span>{data}</span>
+        </div>
+        <a className="visualizador-acao" href={`${src}?baixar=1`} title="Baixar" aria-label="Baixar">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 15.6 7.4 11l1.4-1.4 2.2 2.2V4h2v7.8l2.2-2.2 1.4 1.4L12 15.6zM5 18h14v2H5z" /></svg>
+        </a>
+        <button type="button" className="visualizador-acao" onClick={fechar} title="Fechar (Esc)" aria-label="Fechar">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12z" /></svg>
+        </button>
+      </header>
+      <div className="visualizador-palco" onClick={(e) => { if (e.target === e.currentTarget) fechar(); }}>
+        <button type="button" className="visualizador-seta" onClick={() => ir(-1)} disabled={i === 0} aria-label="Foto anterior">‹</button>
+        <img key={m.id} src={src} alt={m.texto ?? 'Foto'}
+          style={m.midia?.temMiniatura ? { backgroundImage: `url(/api/mensagens/${m.id}/miniatura)` } : undefined} />
+        <button type="button" className="visualizador-seta" onClick={() => ir(1)} disabled={i === fotos.length - 1} aria-label="Próxima foto">›</button>
+      </div>
+      {m.texto && <p className="visualizador-legenda">{m.texto}</p>}
+      {fotos.length > 1 && (
+        <div className="visualizador-faixa" ref={faixa}>
+          {fotos.map((f) => (
+            <button type="button" key={f.id} aria-current={f.id === m.id} onClick={() => setAtual(f.id)} aria-label="Ver esta foto">
+              <img src={f.midia!.temMiniatura ? `/api/mensagens/${f.id}/miniatura` : `/api/mensagens/${f.id}/midia`} alt="" loading="lazy" />
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Balao({ m, abrir }: { m: MensagemDTO; abrir?: (id: string) => void }) {
   const classe = m.notaInterna ? 'balao nota' : `balao ${m.direcao}${m.simulada ? ' simulado' : ''}`;
   // Saída real pela interface: mostra o status de entrega em vez de selo de simulação.
   const real = m.direcao === 'saida' && !m.simulada && !m.notaInterna && m.origem === 'interface';
   return (
     <div className={`${classe}${m.midia ? ' com-midia' : ''}`}>
       {m.notaInterna && <div className="rotulo" style={{ marginBottom: 2 }}>Nota interna — só a equipe vê</div>}
-      {m.midia && <Midia m={m} />}
+      {m.midia && <Midia m={m} abrir={abrir} />}
       {m.texto && <div className="texto">{m.texto}</div>}
       <div className="rodape">
         {m.simulada && <SeloSimulado texto={m.direcao === 'entrada' ? 'Recebida no simulador' : 'Resposta simulada — não enviada'} />}
@@ -333,6 +401,8 @@ function Thread({ conversaId, aoMudar, painelAberto, alternarPainel }: {
     await postarArquivo({ base64: await paraBase64(blob), mime: blob.type || 'audio/webm', nome: null, voz: true, duracaoS: segundos });
   }, (msg) => avisar(msg, { erro: true }));
   useEffect(() => { fim.current?.scrollIntoView({ block: 'end' }); }, [qtd]);
+  const [vendo, setVendo] = useState<string | null>(null);
+  useEffect(() => setVendo(null), [conversaId]);
 
   async function registrar(e?: FormEvent) {
     e?.preventDefault();
@@ -396,12 +466,13 @@ function Thread({ conversaId, aoMudar, painelAberto, alternarPainel }: {
             <div key={g.dia} style={{ display: 'contents' }}>
               <div className="dia">{g.dia}</div>
               {g.itens.map((it) => it.tipo === 'msg'
-                ? <Balao key={it.m.id} m={it.m} />
+                ? <Balao key={it.m.id} m={it.m} abrir={setVendo} />
                 : <LinhaEvento key={it.e.id} e={it.e} />)}
             </div>
           ))}
           <div ref={fim} />
         </div>
+        {vendo && <Visualizador cv={cv} inicial={vendo} fechar={() => setVendo(null)} />}
 
         {/* A hachura marca só o que é SIMULADO: com o WhatsApp conectado a mensagem sai de verdade. */}
         <form className={`compositor ${modo === 'nota' ? 'modo-nota' : cv.canalConectado ? '' : 'modo-simulado'}`} onSubmit={registrar}>

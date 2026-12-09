@@ -79,6 +79,8 @@ export interface Cliente {
   patch: (c: string, corpo: unknown) => Promise<{ status: number; corpo: any }>;
   /** GET de arquivo (resposta binária). */
   arquivo: (c: string) => Promise<{ status: number; headers: Headers; dados: Buffer }>;
+  /** POST que responde arquivo (ex.: exportação CSV). */
+  postArquivo: (c: string, corpo: unknown) => Promise<{ status: number; headers: Headers; dados: Buffer }>;
 }
 
 /** Chave mestra de teste (32 bytes aleatórios, gerada por execução). */
@@ -133,6 +135,12 @@ export async function subirApi(b: BancoTeste): Promise<ApiTeste> {
       patch: (c, corpo) => chamar('PATCH', c, corpo),
       arquivo: async (c) => {
         const resp = await fetch(`${base}${c}`, { headers: { cookie } });
+        return { status: resp.status, headers: resp.headers, dados: Buffer.from(await resp.arrayBuffer()) };
+      },
+      postArquivo: async (c, corpo) => {
+        const resp = await fetch(`${base}${c}`, {
+          method: 'POST', headers: { cookie, 'Content-Type': 'application/json' }, body: JSON.stringify(corpo),
+        });
         return { status: resp.status, headers: resp.headers, dados: Buffer.from(await resp.arrayBuffer()) };
       },
     };

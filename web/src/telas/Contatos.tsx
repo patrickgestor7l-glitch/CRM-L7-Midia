@@ -4,17 +4,23 @@ import { api, ErroApi } from '../lib/api.ts';
 import { useCarga } from '../lib/dados.ts';
 import { dinheiro, telefone, tempoRelativo } from '../lib/formato.ts';
 import { definirParametro, navegar, useLocal } from '../lib/navegacao.ts';
-import { Campo, Carregando, Falha, SeloStatus, useAviso, Vazio } from '../componentes/base.tsx';
+import { Campo, Carregando, Falha, Modal, SeloStatus, useAviso, Vazio } from '../componentes/base.tsx';
 import { useApoio } from '../componentes/contexto.tsx';
 import { ModalNovaOportunidade, ModalNovoContato } from '../componentes/modais.tsx';
 import { GavetaOportunidade, Historico } from '../componentes/oportunidade.tsx';
 
 export function Contatos() {
   const { busca } = useLocal();
-  const { versao } = useApoio();
+  const { versao, sessao, funil, sinalizarMudanca } = useApoio();
+  const podeGerenciar = sessao.permissoes.editarContatos;
+  const avisar = useAviso();
   const [termo, setTermo] = useState(busca.get('busca') ?? '');
   const [ativo, setAtivo] = useState(termo);
   const [novo, setNovo] = useState(false);
+  const [importar, setImportar] = useState(false);
+  const [confirmarExclusao, setConfirmarExclusao] = useState(false);
+  const [selecionados, setSelecionados] = useState<Set<string>>(new Set());
+  const [ocupado, setOcupado] = useState(false);
   useEffect(() => setTermo(busca.get('busca') ?? ''), [busca.get('busca')]);
   useEffect(() => {
     const t = setTimeout(() => {
@@ -24,31 +30,127 @@ export function Contatos() {
     return () => clearTimeout(t);
   }, [termo]);
   const carga = useCarga(() => api.get<ContatoResumoDTO[]>(`/api/contatos?busca=${encodeURIComponent(ativo)}`), [ativo, versao]);
+  // A seleção vale só para o que está na tela: some quem saiu da lista (busca, exclusão).
+  useEffect(() => {
+    const visiveis = new Set((carga.dados ?? []).map((c) => c.id));
+    setSelecionados((s) => new Set([...s].filter((id) => visiveis.has(id))));
+  }, [carga.dados]);
+
+  const lista = carga.dados ?? [];
+  const todos = lista.length > 0 && lista.every((c) => selecionados.has(c.id));
+  const qtd = selecionados.size;
+  const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
+
+  function alternar(id: string) {
+    setSelecionados((s) => {
+      const n = new Set(s);
+      if (n.has(id)) n.delete(id); else n.add(id);
+      return n;
+    });
+  }
+
+  async function exportar(soSelecionados: boolean) {
+    setOcupado(true);
+    try {
+      await api.baixar('/api/contatos/exportar', soSelecionados ? { ids: [...selecionados] } : (ativo ? { busca: ativo } : {}), 'contatos.csv');
+    } catch (err) {
+      avisar(err instanceof ErroApi ? err.message : 'Não foi possível exportar.', { erro: true });
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  async function moverPara(etapaId: string) {
+    if (!etapaId) return;
+    const etapa = funil.etapas.find((e) => e.id === etapaId)?.nome ?? 'a etapa';
+    setOcupado(true);
+    try {
+      const r = await api.post<{ movidas: number; criadas: number }>('/api/contatos/mover-etapa', { ids: [...selecionados], etapaId });
+      const partes = [r.movidas && `${plural(r.movidas, 'oportunidade movida', 'oportunidades movidas')}`,
+        r.criadas && `${plural(r.criadas, 'nova oportunidade criada', 'novas oportunidades criadas')}`].filter(Boolean);
+      avisar(partes.length ? `${etapa}: ${partes.join(' e ')}` : `Todos já estavam em ${etapa}`);
+      setSelecionados(new Set());
+      sinalizarMudanca();
+      await carga.recarregar({ silencioso: true });
+    } catch (err) {
+      avisar(err instanceof ErroApi ? err.message : 'Não foi possível mover.', { erro: true });
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  async function excluir() {
+    const r = await api.post<{ excluidos: number }>('/api/contatos/excluir', { ids: [...selecionados] });
+    avisar(`${plural(r.excluidos, 'contato apagado', 'contatos apagados')}`);
+    setConfirmarExclusao(false);
+    setSelecionados(new Set());
+    sinalizarMudanca();
+    await carga.recarregar({ silencioso: true });
+  }
 
   return (
     <div className="pagina">
       <div className="barra">
         <input className="entrada" type="search" placeholder="Buscar por nome, telefone ou e-mail" aria-label="Buscar contatos"
           value={termo} onChange={(e) => setTermo(e.target.value)} />
-        <span className="mudo">{carga.dados ? `${carga.dados.length} contato${carga.dados.length === 1 ? '' : 's'}` : ''}</span>
-        <button className="btn btn-primario" style={{ marginLeft: 'auto' }} onClick={() => setNovo(true)}>Novo contato</button>
+        <span className="mudo">{carga.dados ? plural(carga.dados.length, 'contato', 'contatos') : ''}</span>
+        <div className="barra-acoes">
+          {podeGerenciar && <button className="btn" onClick={() => setImportar(true)}>Importar</button>}
+          {podeGerenciar && (
+            <button className="btn" disabled={ocupado || !lista.length} onClick={() => void exportar(false)}
+              title={ativo ? 'Exporta os contatos desta busca' : 'Exporta todos os contatos'}>
+              Exportar
+            </button>
+          )}
+          <button className="btn btn-primario" onClick={() => setNovo(true)}>Novo contato</button>
+        </div>
       </div>
+      {podeGerenciar && qtd > 0 && (
+        <div className="barra-massa" role="region" aria-label="Ações com os contatos selecionados">
+          <strong>{plural(qtd, 'selecionado', 'selecionados')}</strong>
+          <label className="sr" htmlFor="massa-etapa">Mover para a etapa</label>
+          <select id="massa-etapa" className="entrada seletor-compacto" value="" disabled={ocupado}
+            onChange={(e) => void moverPara(e.target.value)}>
+            <option value="">Mover para etapa…</option>
+            {funil.etapas.map((e) => <option key={e.id} value={e.id}>{e.nome}</option>)}
+          </select>
+          <button className="btn btn-pequeno" disabled={ocupado} onClick={() => void exportar(true)}>Exportar selecionados</button>
+          <button className="btn btn-pequeno btn-perigo" disabled={ocupado} onClick={() => setConfirmarExclusao(true)}>Apagar</button>
+          <button className="btn btn-pequeno btn-fantasma" onClick={() => setSelecionados(new Set())}>Limpar seleção</button>
+        </div>
+      )}
       {carga.carregando && !carga.dados && <Carregando />}
       {carga.erro && !carga.dados && <Falha erro={carga.erro} tentar={() => carga.recarregar()} />}
       {carga.dados?.length === 0 && (
         <Vazio titulo={ativo ? `Nenhum contato para “${ativo}”` : 'Nenhum contato ainda'}
-          texto={ativo ? 'Confira a grafia ou busque pelos últimos dígitos do telefone.' : 'Cadastre um contato ou crie um lead.'}
+          texto={ativo ? 'Confira a grafia ou busque pelos últimos dígitos do telefone.' : 'Cadastre um contato, importe uma planilha ou crie um lead.'}
           acao={<button className="btn" onClick={() => setNovo(true)}>Novo contato</button>} />
       )}
       {!!carga.dados?.length && (
         <table className="tabela">
           <thead>
-            <tr><th>Nome</th><th>Telefone</th><th className="col-opcional">E-mail</th><th>Em aberto</th><th className="col-opcional">Atualizado</th></tr>
+            <tr>
+              {podeGerenciar && (
+                <th className="col-marcar">
+                  <input type="checkbox" aria-label="Selecionar todos" checked={todos}
+                    ref={(el) => { if (el) el.indeterminate = qtd > 0 && !todos; }}
+                    onChange={() => setSelecionados(todos ? new Set() : new Set(lista.map((c) => c.id)))} />
+                </th>
+              )}
+              <th>Nome</th><th>Telefone</th><th className="col-opcional">E-mail</th><th>Em aberto</th><th className="col-opcional">Atualizado</th>
+            </tr>
           </thead>
           <tbody>
             {carga.dados.map((c) => (
-              <tr key={c.id} tabIndex={0} onClick={() => navegar(`/contatos/${c.id}`)}
+              <tr key={c.id} tabIndex={0} aria-selected={podeGerenciar ? selecionados.has(c.id) : undefined}
+                onClick={() => navegar(`/contatos/${c.id}`)}
                 onKeyDown={(e) => e.key === 'Enter' && navegar(`/contatos/${c.id}`)}>
+                {podeGerenciar && (
+                  <td className="col-marcar" onClick={(e) => { e.stopPropagation(); alternar(c.id); }}>
+                    <input type="checkbox" aria-label={`Selecionar ${c.nome ?? telefone(c.telefone)}`} checked={selecionados.has(c.id)}
+                      onClick={(e) => e.stopPropagation()} onChange={() => alternar(c.id)} />
+                  </td>
+                )}
                 <td><strong>{c.nome ?? 'Sem nome'}</strong></td>
                 <td className="num">{telefone(c.telefone)}</td>
                 <td className="col-opcional">{c.email ?? <span className="mudo">—</span>}</td>
@@ -60,8 +162,132 @@ export function Contatos() {
         </table>
       )}
       {novo && <ModalNovoContato fechar={() => setNovo(false)} />}
+      {importar && <ModalImportarContatos fechar={() => setImportar(false)} aoImportar={() => { sinalizarMudanca(); void carga.recarregar({ silencioso: true }); }} />}
+      {confirmarExclusao && (
+        <ModalApagarContatos qtd={qtd} fechar={() => setConfirmarExclusao(false)} confirmar={excluir} />
+      )}
     </div>
   );
+}
+
+/** Confirmação de exclusão: deixa claro que leva conversas e oportunidades junto e não tem volta. */
+function ModalApagarContatos({ qtd, fechar, confirmar }: { qtd: number; fechar: () => void; confirmar: () => Promise<void> }) {
+  const [apagando, setApagando] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+  const um = qtd === 1;
+  async function submeter(e: FormEvent) {
+    e.preventDefault();
+    setApagando(true);
+    setErro(null);
+    try {
+      await confirmar();
+    } catch (err) {
+      setErro(err instanceof ErroApi ? err.message : 'Não foi possível apagar.');
+      setApagando(false);
+    }
+  }
+  return (
+    <Modal titulo={um ? 'Apagar este contato?' : `Apagar ${qtd} contatos?`} fechar={fechar}>
+      <form onSubmit={submeter}>
+        <p style={{ margin: 0 }}>
+          {um ? 'Vão junto as conversas, as mensagens e as oportunidades dele.' : 'Vão junto as conversas, as mensagens e as oportunidades de cada um.'}{' '}
+          <strong>Não dá para desfazer.</strong>
+        </p>
+        <p className="mudo" style={{ margin: 0 }}>
+          Nada é apagado do WhatsApp do celular. Se a pessoa mandar mensagem de novo, ela volta como um contato novo.
+        </p>
+        {erro && <p className="erro-campo" role="alert" style={{ margin: 0 }}>{erro}</p>}
+        <div className="rodape-modal">
+          <button type="button" className="btn btn-fantasma" onClick={fechar}>Cancelar</button>
+          <button type="submit" className="btn btn-perigo" disabled={apagando} autoFocus>
+            {apagando ? 'Apagando…' : um ? 'Apagar contato' : `Apagar ${qtd} contatos`}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+interface ResultadoImportacao { criados: number; jaExistiam: number; invalidos: { linha: number; motivo: string }[]; totalInvalidos: number }
+
+function ModalImportarContatos({ fechar, aoImportar }: { fechar: () => void; aoImportar: () => void }) {
+  const [arquivo, setArquivo] = useState<File | null>(null);
+  const [enviando, setEnviando] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+  const [resultado, setResultado] = useState<ResultadoImportacao | null>(null);
+
+  async function submeter(e: FormEvent) {
+    e.preventDefault();
+    if (!arquivo) { setErro('Escolha o arquivo da planilha.'); return; }
+    if (arquivo.size > 6 * 1024 * 1024) { setErro('Arquivo grande demais (máximo 6 MB). Divida a planilha em partes.'); return; }
+    setEnviando(true);
+    setErro(null);
+    try {
+      const r = await api.post<ResultadoImportacao>('/api/contatos/importar', { csv: await lerTexto(arquivo) });
+      setResultado(r);
+      aoImportar();
+    } catch (err) {
+      setErro(err instanceof ErroApi ? err.message : 'Não foi possível importar.');
+    } finally {
+      setEnviando(false);
+    }
+  }
+
+  if (resultado) {
+    const r = resultado;
+    return (
+      <Modal titulo="Importação concluída" fechar={fechar}>
+        <form onSubmit={(e) => { e.preventDefault(); fechar(); }}>
+          <ul className="resumo-importacao">
+            <li><strong>{r.criados}</strong> {r.criados === 1 ? 'contato novo' : 'contatos novos'}</li>
+            <li><strong>{r.jaExistiam}</strong> já {r.jaExistiam === 1 ? 'existia' : 'existiam'} (não {r.jaExistiam === 1 ? 'foi alterado' : 'foram alterados'})</li>
+            {r.totalInvalidos > 0 && <li><strong>{r.totalInvalidos}</strong> {r.totalInvalidos === 1 ? 'linha ficou' : 'linhas ficaram'} de fora</li>}
+          </ul>
+          {r.invalidos.length > 0 && (
+            <div className="linhas-invalidas">
+              <p className="mudo" style={{ margin: '0 0 6px' }}>Corrija na planilha e importe de novo (o que já entrou não duplica):</p>
+              <ul>{r.invalidos.map((i) => <li key={i.linha}>Linha {i.linha}: {i.motivo}</li>)}</ul>
+              {r.totalInvalidos > r.invalidos.length && <p className="mudo" style={{ margin: '6px 0 0' }}>…e mais {r.totalInvalidos - r.invalidos.length}.</p>}
+            </div>
+          )}
+          <div className="rodape-modal">
+            <button type="submit" className="btn btn-primario" autoFocus>Fechar</button>
+          </div>
+        </form>
+      </Modal>
+    );
+  }
+
+  return (
+    <Modal titulo="Importar contatos" descricao="Envie uma planilha salva como CSV (no Excel: Arquivo › Salvar como › CSV)." fechar={fechar}>
+      <form onSubmit={submeter} noValidate>
+        <div className="dica-importacao">
+          A primeira linha precisa ter os títulos das colunas. Só <strong>Telefone</strong> é obrigatório (com DDD);
+          <strong> Nome</strong>, <strong>E-mail</strong> e <strong>Observações</strong> são opcionais.
+          <code>Nome;Telefone;E-mail{'\n'}Ana Souza;(31) 99999-0001;ana@email.com</code>
+          Telefone que já está no CRM não é alterado nem duplicado.
+        </div>
+        <Campo id="imp-arquivo" rotulo="Arquivo da planilha" erro={erro ?? undefined}>
+          <input id="imp-arquivo" className="entrada" type="file" accept=".csv,text/csv"
+            onChange={(e) => { setArquivo(e.target.files?.[0] ?? null); setErro(null); }} />
+        </Campo>
+        <div className="rodape-modal">
+          <button type="button" className="btn btn-fantasma" onClick={fechar}>Cancelar</button>
+          <button type="submit" className="btn btn-primario" disabled={enviando || !arquivo}>{enviando ? 'Importando…' : 'Importar'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+/** Lê o arquivo como UTF-8; se vier com caracteres inválidos (Excel antigo salva em Windows-1252), relê nessa codificação. */
+async function lerTexto(f: File): Promise<string> {
+  const bytes = await f.arrayBuffer();
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder('windows-1252').decode(bytes);
+  }
 }
 
 export function ContatoDetalhe({ id }: { id: string }) {
@@ -74,6 +300,7 @@ export function ContatoDetalhe({ id }: { id: string }) {
   const [salvando, setSalvando] = useState(false);
   const [opAberta, setOpAberta] = useState<string | null>(null);
   const [novaOp, setNovaOp] = useState(false);
+  const [apagar, setApagar] = useState(false);
   const c = carga.dados;
 
   useEffect(() => {
@@ -121,7 +348,10 @@ export function ContatoDetalhe({ id }: { id: string }) {
       <div className="barra">
         <button className="btn btn-fantasma btn-pequeno" onClick={() => navegar('/contatos')}>Todos os contatos</button>
         <h2 style={{ margin: 0, fontSize: 20 }}>{c.nome ?? telefone(c.telefone)}</h2>
-        <button className="btn" style={{ marginLeft: 'auto' }} onClick={abrirConversa}>{c.conversaId ? 'Abrir conversa' : 'Iniciar conversa'}</button>
+        <div className="barra-acoes">
+          {perm.editarContatos && <button className="btn btn-perigo" onClick={() => setApagar(true)}>Apagar contato</button>}
+          <button className="btn" onClick={abrirConversa}>{c.conversaId ? 'Abrir conversa' : 'Iniciar conversa'}</button>
+        </div>
       </div>
       <div className="detalhe">
         <div style={{ display: 'grid', gap: 20 }}>
@@ -185,6 +415,14 @@ export function ContatoDetalhe({ id }: { id: string }) {
       </div>
 
       {opAberta && <GavetaOportunidade id={opAberta} fechar={() => setOpAberta(null)} aoMudar={() => void carga.recarregar({ silencioso: true })} />}
+      {apagar && (
+        <ModalApagarContatos qtd={1} fechar={() => setApagar(false)} confirmar={async () => {
+          await api.post('/api/contatos/excluir', { ids: [id] });
+          avisar('Contato apagado');
+          sinalizarMudanca();
+          navegar('/contatos');
+        }} />
+      )}
       {novaOp && <ModalNovaOportunidade contato={c} fechar={() => setNovaOp(false)} aoCriar={(o) => { void carga.recarregar({ silencioso: true }); setOpAberta(o.id); sinalizarMudanca(); }} />}
     </div>
   );

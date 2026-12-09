@@ -56,7 +56,7 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
   foram preservados, então restyle se faz lá, sem mexer nas telas. **A
   hachura que marca o que é simulado é trava de honestidade do produto:
   não remova.** Proposta aprovada pelo Patrick antes de aplicar.
-- **140 testes de integração contra Postgres real, 0 falhas; 89
+- **156 testes de integração contra Postgres real, 0 falhas; 93
   unitários; 12/12 no e2e.** Rode `npm run verificar` antes de
   considerar qualquer entrega terminada. Dois bugs que faziam a
   verificação mentir já foram corrigidos (09/12/2026): o `spawn` do
@@ -98,6 +98,16 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
    Foto de perfil: só o endereço em `contato_foto`. Não reverter essa decisão
    sem falar com ele. Limite: arquivo antigo pode sumir do WhatsApp (a tela
    mostra miniatura + aviso; a Evolution tenta pedir de novo ao celular).
+   **Mídia confirmada pelo Patrick em produção (09/12/2026)**: foto recebida e
+   enviada aparecem. Depois disso: foto abre num visualizador no estilo do
+   WhatsApp Web (setas + miniaturas), e o balão com foto não é mais coberto
+   pela mensagem seguinte.
+   **Contatos (09/12/2026, aguardando deploy):** apagar (um ou vários — leva
+   conversas, mensagens e oportunidades; no log fica só "excluído", sem dado
+   pessoal), seleção em massa, mover para etapa do funil (quem não tem
+   oportunidade em aberto ganha uma), exportar e importar CSV (`;` + BOM para
+   o Excel; telefone que já existe não é alterado). Só admin/supervisor.
+   Rotas `POST /api/contatos/{excluir,mover-etapa,exportar,importar}`.
 1. Patrick executar `deploy/GUIA-DEPLOY-PORTAINER.md` (ação dele, não do
    código): criar o DNS do subdomínio e a stack no Portainer, confirmar
    que o CRM responde em https://crm.agencial7midia.com.br.
@@ -187,14 +197,14 @@ npm run demo             # roda local, Postgres embutido, dados de demo
 npm run demo:reset       # idem, zerando os dados
 npm run typecheck        # tsc --noEmit (backend + frontend)
 npm run test:unit        # testes unitários
-npm run test:integracao  # 140 testes contra Postgres real — rode sempre
+npm run test:integracao  # 156 testes contra Postgres real — rode sempre
 npm run test:e2e         # roteiro no Chromium
 npm run verificar        # typecheck + test + e2e — rode antes de entregar
 ```
 
 ### Antes de qualquer entrega
 1. `npm run typecheck` limpo.
-2. `npm run test:integracao` verde (140 testes hoje — se você adicionar
+2. `npm run test:integracao` verde (156 testes hoje — se você adicionar
    funcionalidade, adicione teste; se o número cair, pare e investigue).
 3. Se mudou frontend: `npx vite build web --emptyOutDir` sem erro.
 4. Revisar `git diff` antes de commitar — nenhum `.env`, nenhum token.
