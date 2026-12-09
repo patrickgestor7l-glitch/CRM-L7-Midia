@@ -115,7 +115,7 @@ try {
   });
 
   await passo('4 registrar resposta simulada e nota interna', page, async () => {
-    await page.getByLabel('Escrever resposta').fill('Temos quinta às 15h. Pode ser?');
+    await page.getByLabel('Escrever mensagem').fill('Temos quinta às 15h. Pode ser?');
     await page.getByRole('button', { name: 'Registrar resposta' }).click();
     await page.locator('.balao.saida', { hasText: 'quinta às 15h' }).getByText('Resposta simulada — não enviada').waitFor();
     await page.getByRole('button', { name: 'Nota interna', exact: true }).click();
