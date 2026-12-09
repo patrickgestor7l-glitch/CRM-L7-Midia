@@ -4,10 +4,10 @@
 #
 # ATENÇÃO:
 #   - Esta stack supõe que o Traefik já está rodando no Swarm e expondo a rede
-#     externa definida em TRAEFIK_NETWORK (padrão: network_public).
+#     externa definida em TRAEFIK_NETWORK (padrão: network_public; no Traefik da L7: L7Midianet).
 #   - O certresolver do Traefik (quem emite o HTTPS via Let's Encrypt) deve
-#     chamar-se TRAEFIK_CERTRESOLVER (padrão: letsencrypt). Troque pelo nome
-#     que o seu Traefik usa, se for diferente.
+#     chamar-se TRAEFIK_CERTRESOLVER (padrão: letsencrypt; no Traefik da L7:
+#     letsencryptresolver).
 #   - Variáveis sem valor padrão são obrigatórias — defina no "Environment
 #     variables" da stack no Portainer.
 #   - BASE_URL precisa ser a URL pública https — a Uazapi só entrega webhook
@@ -39,9 +39,10 @@ services:
           - node.role == manager
 
   app:
-    # A imagem é construída pelo Portainer a partir do próprio repositório
-    # GitHub ao criar a stack (modo "Repository"). Sem registry externo.
-    build: .
+    # Imagem pronta, construída pelo GitHub Actions (.github/workflows/ci.yml)
+    # e publicada no ghcr.io a cada push na main. O Docker Swarm não constrói
+    # imagens (ignora "build:"), por isso a stack só baixa a imagem pronta.
+    image: ghcr.io/patrickgestor7l-glitch/crm-l7-midia:latest
     depends_on:
       - db
     environment:

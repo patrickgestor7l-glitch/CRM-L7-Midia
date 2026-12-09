@@ -60,8 +60,11 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
   rodar com Docker local em desenvolvimento. Falta o Patrick executar o
   guia (criar o DNS do subdomínio `crm.agencial7midia.com.br` e a stack no
   Portainer).
-- **Sem CI configurado.** A suíte de 101 testes só roda quando alguém
-  chama `npm run test:integracao` manualmente.
+- **CI configurado em `.github/workflows/ci.yml` (10/12/2026), ainda não
+  verificado rodando no GitHub.** Roda typecheck + testes e, na `main`,
+  publica a imagem em `ghcr.io/patrickgestor7l-glitch/crm-l7-midia`. A stack
+  Swarm usa essa imagem (Swarm não faz `build:`). Traefik da L7: rede
+  `L7Midianet`, certresolver `letsencryptresolver`.
 
 ### Pendências de maior prioridade, nesta ordem
 1. Patrick executar `deploy/GUIA-DEPLOY-PORTAINER.md` (ação dele, não do

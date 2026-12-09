@@ -84,6 +84,25 @@ reconectar tudo do zero.
 
 ---
 
+## Passo 3B — Deixar a imagem do CRM pública no GitHub (uma vez só)
+
+O Docker Swarm não constrói imagem: ele baixa uma pronta. A cada
+atualização na branch `main`, o GitHub constrói a imagem sozinho
+(aba **Actions** do repositório) e guarda em `ghcr.io`. Para o seu
+servidor conseguir baixá-la sem senha, ela precisa ser pública:
+
+1. Abra o repositório no GitHub → aba **Actions** e confirme que a
+   execução mais recente do workflow **CI** terminou com o job
+   **imagem** verde.
+2. Na página inicial do repositório, na coluna da direita, clique em
+   **Packages** → **crm-l7-midia**.
+3. **Package settings** → role até **Danger Zone** → **Change
+   visibility** → **Public** → confirme digitando o nome do pacote.
+
+Se o job **imagem** falhar, me mande o texto do erro.
+
+---
+
 ## Passo 4 — Criar a stack no Portainer
 
 1. No Portainer, menu lateral → **Stacks** → **Add stack**.
@@ -102,8 +121,8 @@ reconectar tudo do zero.
 |---|---|
 | `CRM_HOST` | `crm.agencial7midia.com.br` |
 | `BASE_URL` | `https://crm.agencial7midia.com.br` |
-| `TRAEFIK_NETWORK` | *(o nome que você anotou no Passo 2)* |
-| `TRAEFIK_CERTRESOLVER` | *(o nome que você anotou no Passo 2)* |
+| `TRAEFIK_NETWORK` | `L7Midianet` *(rede do Traefik da L7, confirmada no Passo 2)* |
+| `TRAEFIK_CERTRESOLVER` | `letsencryptresolver` *(confirmado no Passo 2)* |
 | `POSTGRES_PASSWORD` | *(a 1ª senha gerada no Passo 3)* |
 | `CRM_APP_PASSWORD` | *(a 2ª senha gerada no Passo 3)* |
 | `MASTER_KEY_BASE64` | *(a 3ª chave gerada no Passo 3)* |
@@ -116,9 +135,9 @@ reconectar tudo do zero.
 
 6. Clique em **Deploy the stack**.
 
-O Portainer vai baixar o código do GitHub, construir a imagem Docker e
-subir os dois containers (banco + aplicação). Pode levar de 3 a 8
-minutos no primeiro deploy.
+O Portainer vai baixar a imagem pronta do CRM (publicada pelo GitHub no
+Passo 3B) e subir os dois containers (banco + aplicação). O primeiro
+deploy leva alguns minutos.
 
 ---
 
@@ -144,9 +163,10 @@ assim:
 
 1. Portainer → **Stacks** → `crm-l7` → **Editor**.
 2. Clique em **Pull and redeploy**.
-3. Confirme.
+3. Marque **Re-pull image** e confirme.
 
-O Portainer baixa a versão nova do GitHub, reconstrói a imagem e
+Antes, espere o job **imagem** da aba **Actions** do GitHub ficar verde
+(é ele que gera a versão nova). O Portainer então baixa a imagem nova e
 substitui o container antigo pelo novo. O banco de dados não é tocado
 — os dados permanecem.
 
