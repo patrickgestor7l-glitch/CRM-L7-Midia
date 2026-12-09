@@ -36,12 +36,17 @@ if (!adminUrl) {
 }
 
 const arquivos = process.argv.slice(2).length ? process.argv.slice(2) : ['test/integracao/*.test.ts'];
+// No Windows o spawn vai pelo shell (para o glob dos arquivos de teste), e o
+// cmd quebra o caminho do node em "C:\Program Files\..." no primeiro espaço.
+// Sem as aspas, a suíte inteira não roda — e passa despercebido.
+const janela = process.platform === 'win32';
+const executavel = janela ? `"${process.execPath}"` : process.execPath;
 const filho = spawn(
-  process.execPath,
+  executavel,
   ['--experimental-strip-types', '--no-warnings', '--test', '--test-concurrency=1', ...arquivos],
   {
     stdio: 'inherit',
-    shell: process.platform === 'win32',
+    shell: janela,
     env: { ...process.env, TEST_ADMIN_URL: adminUrl, TEST_APP_PASSWORD: randomBytes(12).toString('hex'), NODE_ENV: 'test' },
   },
 );

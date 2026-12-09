@@ -21,7 +21,7 @@
     "verificar": "npm run typecheck && npm test && npm run test:e2e"
   },
   "dependencies": {
-    "@fontsource-variable/onest": "5.1.1",
+    "@fontsource-variable/inter": "5.2.5",
     "embedded-postgres": "17.10.0-beta.17",
     "pg": "8.13.1",
     "react": "18.3.1",

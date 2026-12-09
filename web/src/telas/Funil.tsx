@@ -4,7 +4,7 @@ import { api, ErroApi } from '../lib/api.ts';
 import { useCarga } from '../lib/dados.ts';
 import { dinheiro, dinheiroCurto, nomeOuTelefone, tempoRelativo } from '../lib/formato.ts';
 import { definirParametro, useLocal } from '../lib/navegacao.ts';
-import { Avatar, Carregando, Falha, useAviso, Vazio } from '../componentes/base.tsx';
+import { Avatar, Carregando, Falha, SeloStatus, useAviso, Vazio } from '../componentes/base.tsx';
 import { useApoio } from '../componentes/contexto.tsx';
 import { GavetaOportunidade } from '../componentes/oportunidade.tsx';
 
@@ -128,6 +128,7 @@ function Cartao({ op, movendo, arrastando, podeMover, aoIniciar, aoTerminar, abr
       aria-label={`${nomeOuTelefone(op.contatoNome, op.contatoTelefone)}, ${op.titulo}. Abrir detalhes`}
       data-oportunidade={op.id}
     >
+      <SeloStatus status={op.statusComercial} />
       <span className="nome">{nomeOuTelefone(op.contatoNome, op.contatoTelefone)}</span>
       <span className="titulo">{op.titulo}</span>
       <span className="base">

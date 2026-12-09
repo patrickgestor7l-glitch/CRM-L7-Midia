@@ -82,10 +82,10 @@ function Casca() {
   else if (caminho.startsWith('/contatos')) { titulo = 'Contatos'; tela = <Contatos />; }
   else if (caminho.startsWith('/configuracoes')) { titulo = 'Configurações'; tela = <Configuracoes />; }
 
-  const link = (para: string, rotulo: ReactNode, extra?: ReactNode) => (
+  const link = (para: string, icone: ReactNode, rotulo: ReactNode, extra?: ReactNode) => (
     <a href={para} aria-current={caminho.startsWith(para) ? 'page' : undefined}
       onClick={(e) => { e.preventDefault(); navegar(para); }}>
-      <span>{rotulo}</span>{extra}
+      {icone}<span>{rotulo}</span>{extra}
     </a>
   );
 
@@ -93,14 +93,24 @@ function Casca() {
     <div className="app">
       <aside className="lateral">
         <div className="marca">
-          <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#0E4F52" /><path d="M9 8v16h8" stroke="#F2F4F1" strokeWidth="3" fill="none" strokeLinecap="round" strokeLinejoin="round" /><path d="M17 8h7l-5 16" stroke="#7FB8B0" strokeWidth="3" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg>
-          CRM L7
+          <svg width="34" height="34" viewBox="0 0 32 32" aria-hidden="true">
+            <defs>
+              <linearGradient id="marca-l7" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stopColor="#2563EB" />
+                <stop offset="1" stopColor="#6938EF" />
+              </linearGradient>
+            </defs>
+            <rect width="32" height="32" rx="9" fill="url(#marca-l7)" />
+            <path d="M10 9v14h6" stroke="#fff" strokeWidth="2.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M17 9h6l-4 14" stroke="#BFD4FF" strokeWidth="2.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          <span className="marca-nome">CRM L7<small>Mídia e Performance</small></span>
         </div>
         <nav className="nav" aria-label="Principal">
-          {link('/caixa', <>Caixa<span className="nav-resto"> de entrada</span></>, pendentes ? <span className="contador num" aria-label={`${pendentes} não respondidas`}>{pendentes}</span> : null)}
-          {link('/funil', 'Funil')}
-          {link('/contatos', 'Contatos')}
-          {sessao.permissoes.gerenciarConfig && link('/configuracoes', <>Config<span className="nav-resto">urações</span></>)}
+          {link('/caixa', <IconeCaixa />, <>Caixa<span className="nav-resto"> de entrada</span></>, pendentes ? <span className="contador num" aria-label={`${pendentes} não respondidas`}>{pendentes}</span> : null)}
+          {link('/funil', <IconeFunil />, 'Funil')}
+          {link('/contatos', <IconeContatos />, 'Contatos')}
+          {sessao.permissoes.gerenciarConfig && link('/configuracoes', <IconeConfig />, <>Config<span className="nav-resto">urações</span></>)}
         </nav>
         <div className="lateral-rodape">
           <span className="empresa">{sessao.empresa.nome}</span>
@@ -135,3 +145,28 @@ function Casca() {
     </div>
   );
 }
+
+// ─────────────────────────── Ícones da navegação ───────────────────────────
+// Traço de 1.8, 18px: o mesmo peso em todos, para a lateral ficar uniforme.
+
+function Traco({ children }: { children: ReactNode }) {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {children}
+    </svg>
+  );
+}
+
+const IconeCaixa = () => (
+  <Traco><path d="M3 12h4l2 3h6l2-3h4" /><path d="M5.5 5h13L21 12v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6z" /></Traco>
+);
+const IconeFunil = () => (
+  <Traco><rect x="3" y="4" width="5" height="16" rx="1.5" /><rect x="10" y="4" width="5" height="11" rx="1.5" /><rect x="17" y="4" width="4" height="7" rx="1.5" /></Traco>
+);
+const IconeContatos = () => (
+  <Traco><path d="M17 19v-1.2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4V19" /><circle cx="10" cy="7" r="3.4" /><path d="M17.5 13.2a3.6 3.6 0 0 1 3.5 3.6V19" /></Traco>
+);
+const IconeConfig = () => (
+  <Traco><circle cx="12" cy="12" r="3.2" /><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.2 5.2l2.1 2.1M16.7 16.7l2.1 2.1M18.8 5.2l-2.1 2.1M7.3 16.7l-2.1 2.1" /></Traco>
+);
