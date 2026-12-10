@@ -8,6 +8,7 @@ import { Campo, Carregando, Falha, Modal, SeloStatus, useAviso, Vazio } from '..
 import { useApoio } from '../componentes/contexto.tsx';
 import { ModalNovaOportunidade, ModalNovoContato } from '../componentes/modais.tsx';
 import { ProximaAcao } from '../componentes/atividades.tsx';
+import { CamposContato, EditorEtiquetas, ListaEtiquetas, recarregarEtiquetas, useEtiquetas } from '../componentes/etiquetas.tsx';
 import { GavetaOportunidade, Historico, OpcoesEtapas } from '../componentes/oportunidade.tsx';
 
 export function Contatos() {
@@ -30,7 +31,11 @@ export function Contatos() {
     }, 250);
     return () => clearTimeout(t);
   }, [termo]);
-  const carga = useCarga(() => api.get<ContatoResumoDTO[]>(`/api/contatos?busca=${encodeURIComponent(ativo)}`), [ativo, versao]);
+  const etiquetaFiltro = busca.get('etiqueta') ?? '';
+  const etiquetas = useEtiquetas();
+  const carga = useCarga(
+    () => api.get<ContatoResumoDTO[]>(`/api/contatos?busca=${encodeURIComponent(ativo)}${etiquetaFiltro ? `&etiqueta=${etiquetaFiltro}` : ''}`),
+    [ativo, versao, etiquetaFiltro]);
   // A seleção vale só para o que está na tela: some quem saiu da lista (busca, exclusão).
   useEffect(() => {
     const visiveis = new Set((carga.dados ?? []).map((c) => c.id));
@@ -53,7 +58,8 @@ export function Contatos() {
   async function exportar(soSelecionados: boolean) {
     setOcupado(true);
     try {
-      await api.baixar('/api/contatos/exportar', soSelecionados ? { ids: [...selecionados] } : (ativo ? { busca: ativo } : {}), 'contatos.csv');
+      await api.baixar('/api/contatos/exportar', soSelecionados ? { ids: [...selecionados] }
+        : { ...(ativo ? { busca: ativo } : {}), ...(etiquetaFiltro ? { etiquetaId: etiquetaFiltro } : {}) }, 'contatos.csv');
     } catch (err) {
       avisar(err instanceof ErroApi ? err.message : 'Não foi possível exportar.', { erro: true });
     } finally {
@@ -82,6 +88,24 @@ export function Contatos() {
     }
   }
 
+  async function etiquetar(valor: string) {
+    if (!valor) return;
+    const remover = valor.startsWith('-');
+    const etiquetaId = valor.replace(/^[-+]/, '');
+    const nome = etiquetas.find((e) => e.id === etiquetaId)?.nome ?? 'etiqueta';
+    setOcupado(true);
+    try {
+      const r = await api.post<{ alterados: number }>('/api/contatos/etiquetar', { ids: [...selecionados], etiquetaId, remover });
+      avisar(remover ? `“${nome}” tirada de ${plural(r.alterados, 'contato', 'contatos')}` : `“${nome}” posta em ${plural(r.alterados, 'contato', 'contatos')}`);
+      void recarregarEtiquetas();
+      await carga.recarregar({ silencioso: true });
+    } catch (err) {
+      avisar(err instanceof ErroApi ? err.message : 'Não foi possível etiquetar.', { erro: true });
+    } finally {
+      setOcupado(false);
+    }
+  }
+
   async function excluir() {
     const r = await api.post<{ excluidos: number }>('/api/contatos/excluir', { ids: [...selecionados] });
     avisar(`${plural(r.excluidos, 'contato apagado', 'contatos apagados')}`);
@@ -96,6 +120,13 @@ export function Contatos() {
       <div className="barra">
         <input className="entrada" type="search" placeholder="Buscar por nome, telefone ou e-mail" aria-label="Buscar contatos"
           value={termo} onChange={(e) => setTermo(e.target.value)} />
+        {etiquetas.length > 0 && (
+          <select className="entrada seletor-compacto" aria-label="Filtrar por etiqueta" value={etiquetaFiltro}
+            onChange={(e) => definirParametro('etiqueta', e.target.value || null)}>
+            <option value="">Todas as etiquetas</option>
+            {etiquetas.map((e) => <option key={e.id} value={e.id}>{e.nome}</option>)}
+          </select>
+        )}
         <span className="mudo">{carga.dados ? plural(carga.dados.length, 'contato', 'contatos') : ''}</span>
         <div className="barra-acoes">
           {podeGerenciar && <button className="btn" onClick={() => setImportar(true)}>Importar</button>}
@@ -117,6 +148,14 @@ export function Contatos() {
             <option value="">Mover para etapa…</option>
             <OpcoesEtapas />
           </select>
+          {etiquetas.length > 0 && (
+            <select className="entrada seletor-compacto" aria-label="Etiquetar selecionados" value="" disabled={ocupado}
+              onChange={(e) => void etiquetar(e.target.value)}>
+              <option value="">Etiqueta…</option>
+              <optgroup label="Pôr etiqueta">{etiquetas.map((e) => <option key={e.id} value={`+${e.id}`}>{e.nome}</option>)}</optgroup>
+              <optgroup label="Tirar etiqueta">{etiquetas.map((e) => <option key={e.id} value={`-${e.id}`}>{e.nome}</option>)}</optgroup>
+            </select>
+          )}
           <button className="btn btn-pequeno" disabled={ocupado} onClick={() => void exportar(true)}>Exportar selecionados</button>
           <button className="btn btn-pequeno btn-perigo" disabled={ocupado} onClick={() => setConfirmarExclusao(true)}>Apagar</button>
           <button className="btn btn-pequeno btn-fantasma" onClick={() => setSelecionados(new Set())}>Limpar seleção</button>
@@ -154,7 +193,7 @@ export function Contatos() {
                       onClick={(e) => e.stopPropagation()} onChange={() => alternar(c.id)} />
                   </td>
                 )}
-                <td><strong>{c.nome ?? 'Sem nome'}</strong></td>
+                <td><strong>{c.nome ?? 'Sem nome'}</strong> <ListaEtiquetas lista={c.etiquetas} max={3} /></td>
                 <td className="num">{telefone(c.telefone)}</td>
                 <td className="col-opcional">{c.email ?? <span className="mudo">—</span>}</td>
                 <td className="num">{c.oportunidadesAbertas}</td>
@@ -380,6 +419,11 @@ export function ContatoDetalhe({ id }: { id: string }) {
                 <textarea id="cd-obs" className="entrada" value={form.observacoes} disabled={!perm.editarContatos}
                   onChange={(e) => setForm({ ...form, observacoes: e.target.value })} />
               </Campo>
+              <div className="campo">
+                <span className="rotulo">Etiquetas</span>
+                <EditorEtiquetas contato={c} aoMudar={() => void carga.recarregar({ silencioso: true })} />
+              </div>
+              <CamposContato contato={c} aoMudar={() => void carga.recarregar({ silencioso: true })} />
               {perm.editarContatos && (
                 <div className="linha-acoes">
                   <button type="submit" className="btn btn-primario" disabled={!alterado || salvando}>{salvando ? 'Salvando…' : 'Salvar alterações'}</button>

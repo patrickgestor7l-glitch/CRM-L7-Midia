@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { Cliente } from '../db/conexao.ts';
 import type {
+  EtiquetaDTO,
   ConversaDetalheDTO, ConversaResumoDTO, EventoConversaDTO, MensagemDTO, StatusComercial, TipoMidia,
 } from '../compartilhado/tipos.ts';
 import { ErroHttp, naoEncontrado } from '../http/roteador.ts';
 import { ehProvedorReal, suportaMidia } from './provedores.ts';
-import { paraContato, paraMensagem, paraOportunidade, iso, isoObrig, SELECT_OPORTUNIDADE } from './mapeadores.ts';
+import { ETIQUETAS_SQL, paraContato, paraMensagem, paraOportunidade, iso, isoObrig, SELECT_CONTATO, SELECT_OPORTUNIDADE } from './mapeadores.ts';
 
 export type Aba = 'nao_respondidas' | 'minhas' | 'todas';
 
@@ -19,7 +20,8 @@ const SELECT_CONVERSA = `
          (i.provedor IN ('uazapi', 'evolution_go', 'evolution_api') AND i.estado = 'ativa' AND i.status_conexao = 'conectado') AS canal_conectado,
          ult.texto AS previa, ult.simulada AS previa_simulada, ult.midia_tipo AS previa_midia,
          opa.status_comercial AS op_status,
-         EXISTS (SELECT 1 FROM oportunidade og WHERE og.contato_id = cv.contato_id AND og.status_comercial = 'ganho') AS ja_cliente
+         EXISTS (SELECT 1 FROM oportunidade og WHERE og.contato_id = cv.contato_id AND og.status_comercial = 'ganho') AS ja_cliente,
+         ${ETIQUETAS_SQL('ct')} AS etiquetas
     FROM conversa cv
     JOIN contato ct ON ct.id = cv.contato_id
     JOIN instancia_whatsapp i ON i.id = cv.instancia_id
@@ -59,6 +61,7 @@ function paraResumo(r: Record<string, unknown>): ConversaResumoDTO {
     statusOportunidade: (r['op_status'] as StatusComercial | null) ?? null,
     jaCliente: r['ja_cliente'] === true,
     aceitaMidia: r['canal_conectado'] === true && provedorAceitaMidia(String(r['canal_provedor'])),
+    etiquetas: (r['etiquetas'] as EtiquetaDTO[] | undefined) ?? [],
   };
 }
 
@@ -167,7 +170,7 @@ export async function obterConversa(c: Cliente, id: string): Promise<ConversaDet
      ) t ORDER BY criado_em ASC`,
     [id],
   );
-  const contato = await c.query('SELECT * FROM contato WHERE id = $1', [linha['contato_id']]);
+  const contato = await c.query(`${SELECT_CONTATO} WHERE ct.id = $1`, [linha['contato_id']]);
   const op = await c.query(
     `${SELECT_OPORTUNIDADE} WHERE o.contato_id = $1
       ORDER BY (o.status_comercial = 'em_aberto') DESC, o.criada_em DESC LIMIT 1`,

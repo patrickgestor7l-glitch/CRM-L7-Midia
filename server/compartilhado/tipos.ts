@@ -74,6 +74,26 @@ export interface ContatoDTO {
   origem: string | null;
   criadoEm: string;
   atualizadoEm: string;
+  etiquetas: EtiquetaDTO[];
+  /** Campos personalizados preenchidos: id do campo → valor normalizado. */
+  campos: Record<string, string>;
+}
+
+export interface EtiquetaDTO {
+  id: string;
+  nome: string;
+  cor: string;
+}
+
+export type TipoCampo = 'texto' | 'numero' | 'moeda' | 'data' | 'selecao' | 'sim_nao';
+
+export interface CampoPersonalizadoDTO {
+  id: string;
+  nome: string;
+  tipo: TipoCampo;
+  /** Só em "selecao". */
+  opcoes: string[];
+  ordem: number;
 }
 
 export interface ContatoResumoDTO extends ContatoDTO {
@@ -105,6 +125,7 @@ export interface OportunidadeDTO {
   valorRecebidoCents: number | null;
   /** Derivado (RN-FIN-02): fechado − recebido. Nunca editável. */
   saldoEmAbertoCents: number | null;
+  contatoEtiquetas: EtiquetaDTO[];
   /** Vencimento da próxima atividade pendente (dela ou do contato sem oportunidade ligada). */
   proximaAtividadeEm: string | null;
   /** Há atividade pendente com vencimento no passado. */
@@ -177,6 +198,7 @@ export interface ConversaResumoDTO {
   jaCliente: boolean;
   /** Dá para enviar arquivos e áudio por este canal. */
   aceitaMidia: boolean;
+  etiquetas: EtiquetaDTO[];
 }
 
 export interface ConversaDetalheDTO extends ConversaResumoDTO {

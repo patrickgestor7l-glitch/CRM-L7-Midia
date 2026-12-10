@@ -16,6 +16,7 @@ import {
 import { ModalNovaOportunidade } from '../componentes/modais.tsx';
 import { ProximaAcao } from '../componentes/atividades.tsx';
 import { useMenuRespostas } from '../componentes/respostas.tsx';
+import { CamposContato, EditorEtiquetas, ListaEtiquetas } from '../componentes/etiquetas.tsx';
 import { aplicarVariaveis } from '../../../server/compartilhado/variaveis.ts';
 
 type Aba = 'nao_respondidas' | 'minhas' | 'todas';
@@ -78,6 +79,7 @@ export function Caixa() {
               <span className="quando">{tempoRelativo(cv.ultimaMensagemEm)}</span>
               <span className="previa">{cv.previa ?? 'Sem mensagens ainda'}</span>
               <span className="meta">
+                <ListaEtiquetas lista={cv.etiquetas} max={2} />
                 {cv.aguardandoResposta && <span className="selo selo-aguardando">Aguardando resposta</span>}
                 <SeloResultado cv={cv} />
                 {cv.canalSimulado && <SeloSimulado texto="Canal simulado" />}
@@ -636,6 +638,11 @@ function PainelLead({ cv, aoMudar }: { cv: ConversaDetalheDTO; aoMudar: () => vo
             onChange={(e) => setObs(e.target.value)}
             onBlur={() => obs !== (contato.observacoes ?? '') && void salvarContato({ observacoes: obs || null })} />
         </Campo>
+        <div className="campo">
+          <span className="rotulo">Etiquetas</span>
+          <EditorEtiquetas contato={contato} aoMudar={(c) => { setContato(c); aoMudar(); }} />
+        </div>
+        <CamposContato contato={contato} aoMudar={(c) => setContato(c)} />
       </div>
 
       <ProximaAcao contatoId={contato.id} oportunidadeId={op?.statusComercial === 'em_aberto' ? op.id : null}

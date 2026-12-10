@@ -1,10 +1,11 @@
 import type { Cliente } from '../db/conexao.ts';
-import type { ContatoDetalheDTO, ContatoDTO, ContatoResumoDTO } from '../compartilhado/tipos.ts';
+import type { ContatoDetalheDTO, ContatoDTO, ContatoResumoDTO, TipoCampo } from '../compartilhado/tipos.ts';
 import { ErroHttp, naoEncontrado } from '../http/roteador.ts';
 import { gerarCsv, lerCsv } from '../lib/csv.ts';
 import { normalizarTelefoneDigitado } from '../lib/phone.ts';
 import { historicoContato } from './historico.ts';
-import { paraContato, paraOportunidade, SELECT_OPORTUNIDADE } from './mapeadores.ts';
+import { mostrarValor } from '../compartilhado/campos.ts';
+import { CAMPOS_SQL, ETIQUETAS_SQL, paraContato, paraOportunidade, SELECT_CONTATO, SELECT_OPORTUNIDADE } from './mapeadores.ts';
 import { etapaAtiva } from './funil.ts';
 import { criarOportunidade } from './oportunidades.ts';
 
@@ -31,21 +32,29 @@ export function exigirTelefone(bruto: string): string {
   return r.e164;
 }
 
-export async function listarContatos(c: Cliente, busca?: string, limite: number | null = 200): Promise<ContatoResumoDTO[]> {
+export async function listarContatos(
+  c: Cliente, busca?: string, limite: number | null = 200, etiquetaId?: string | null,
+): Promise<ContatoResumoDTO[]> {
   const termo = (busca ?? '').trim();
   const digitos = termo.replace(/\D/g, '');
   const params: unknown[] = [];
-  let filtro = '';
+  const conds: string[] = [];
   if (termo) {
     params.push(`%${escaparLike(termo.toLowerCase())}%`);
-    filtro = `WHERE lower(coalesce(ct.nome, '')) LIKE $1 OR lower(coalesce(ct.email, '')) LIKE $1`;
+    let b = `lower(coalesce(ct.nome, '')) LIKE $${params.length} OR lower(coalesce(ct.email, '')) LIKE $${params.length}`;
     if (digitos.length >= 3) {
       params.push(`%${digitos}%`);
-      filtro += ` OR ct.telefone_e164 LIKE $2`;
+      b += ` OR ct.telefone_e164 LIKE $${params.length}`;
     }
+    conds.push(`(${b})`);
   }
+  if (etiquetaId) {
+    params.push(etiquetaId);
+    conds.push(`EXISTS (SELECT 1 FROM contato_etiqueta ce WHERE ce.contato_id = ct.id AND ce.etiqueta_id = $${params.length})`);
+  }
+  const filtro = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
   const r = await c.query(
-    `SELECT ct.*,
+    `SELECT ct.*, ${ETIQUETAS_SQL('ct')} AS etiquetas,
             (SELECT count(*)::int FROM oportunidade o WHERE o.contato_id = ct.id AND o.status_comercial = 'em_aberto') AS abertas,
             (SELECT cv.id FROM conversa cv WHERE cv.contato_id = ct.id ORDER BY cv.ultima_mensagem_em DESC NULLS LAST LIMIT 1) AS conversa_id
        FROM contato ct
@@ -62,7 +71,7 @@ export async function listarContatos(c: Cliente, busca?: string, limite: number 
 }
 
 export async function obterContato(c: Cliente, id: string): Promise<ContatoDetalheDTO> {
-  const r = await c.query('SELECT * FROM contato WHERE id = $1', [id]);
+  const r = await c.query(`${SELECT_CONTATO} WHERE ct.id = $1`, [id]);
   const l = r.rows[0];
   if (!l) throw naoEncontrado('Contato não encontrado.');
   const ops = await c.query(`${SELECT_OPORTUNIDADE} WHERE o.contato_id = $1 ORDER BY o.criada_em DESC`, [id]);
@@ -112,13 +121,17 @@ export async function atualizarContato(c: Cliente, id: string, d: DadosContato):
     }
     set('telefone_e164', tel);
   }
-  if (sets.length === 0) {
-    const atual = await c.query('SELECT * FROM contato WHERE id = $1', [id]);
-    if (!atual.rows[0]) throw naoEncontrado('Contato não encontrado.');
-    return paraContato(atual.rows[0]);
+  if (sets.length) {
+    params.push(id);
+    const r = await c.query(`UPDATE contato SET ${sets.join(', ')} WHERE id = $${params.length} RETURNING id`, params);
+    if (!r.rows[0]) throw naoEncontrado('Contato não encontrado.');
   }
-  params.push(id);
-  const r = await c.query(`UPDATE contato SET ${sets.join(', ')} WHERE id = $${params.length} RETURNING *`, params);
+  return contatoCompleto(c, id);
+}
+
+/** Contato com etiquetas e campos personalizados. */
+export async function contatoCompleto(c: Cliente, id: string): Promise<ContatoDTO> {
+  const r = await c.query(`${SELECT_CONTATO} WHERE ct.id = $1`, [id]);
   if (!r.rows[0]) throw naoEncontrado('Contato não encontrado.');
   return paraContato(r.rows[0]);
 }
@@ -189,12 +202,17 @@ function telefoneLegivel(e164: string): string {
 }
 
 /** Planilha (CSV para Excel) com os contatos escolhidos, ou todos os que batem com a busca. */
-export async function exportarContatos(c: Cliente, f: { ids?: string[]; busca?: string }): Promise<string> {
+export async function exportarContatos(c: Cliente, f: { ids?: string[]; busca?: string; etiquetaId?: string }): Promise<string> {
   let lista: string[];
   if (f.ids) lista = f.ids;
-  else lista = (await listarContatos(c, f.busca, null)).map((x) => x.id);
+  else lista = (await listarContatos(c, f.busca, null, f.etiquetaId)).map((x) => x.id);
+  const campos = (await c.query('SELECT id, nome, tipo FROM campo_personalizado ORDER BY ordem, lower(nome)')).rows as
+    { id: string; nome: string; tipo: TipoCampo }[];
   const r = await c.query(
     `SELECT ct.nome, ct.telefone_e164, ct.email, ct.observacoes, ct.origem, ct.criado_em,
+            (SELECT string_agg(e.nome, ', ' ORDER BY lower(e.nome)) FROM contato_etiqueta ce JOIN etiqueta e ON e.id = ce.etiqueta_id
+              WHERE ce.contato_id = ct.id) AS etiquetas,
+            ${CAMPOS_SQL('ct')} AS campos,
             (SELECT p.nome || ' › ' || e.nome FROM oportunidade o JOIN etapa e ON e.id = o.etapa_id JOIN pipeline p ON p.id = o.pipeline_id
               WHERE o.contato_id = ct.id AND o.status_comercial = 'em_aberto'
               ORDER BY o.criada_em DESC LIMIT 1) AS etapa,
@@ -205,12 +223,18 @@ export async function exportarContatos(c: Cliente, f: { ids?: string[]; busca?: 
     [lista],
   );
   return gerarCsv(
-    ['Nome', 'Telefone', 'E-mail', 'Observações', 'Origem', 'Funil › etapa', 'Oportunidades em aberto', 'Cadastrado em'],
-    r.rows.map((l) => [
-      l['nome'] as string | null, telefoneLegivel(l['telefone_e164'] as string), l['email'] as string | null,
-      l['observacoes'] as string | null, l['origem'] as string | null, l['etapa'] as string | null, Number(l['abertas']),
-      (l['criado_em'] as Date).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }),
-    ]),
+    ['Nome', 'Telefone', 'E-mail', 'Observações', 'Origem', 'Funil › etapa', 'Oportunidades em aberto', 'Cadastrado em', 'Etiquetas',
+      ...campos.map((k) => k.nome)],
+    r.rows.map((l) => {
+      const valores = (l['campos'] as Record<string, string>) ?? {};
+      return [
+        l['nome'] as string | null, telefoneLegivel(l['telefone_e164'] as string), l['email'] as string | null,
+        l['observacoes'] as string | null, l['origem'] as string | null, l['etapa'] as string | null, Number(l['abertas']),
+        (l['criado_em'] as Date).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }),
+        l['etiquetas'] as string | null,
+        ...campos.map((k) => mostrarValor(k.tipo, valores[k.id]) || null),
+      ];
+    }),
   );
 }
 

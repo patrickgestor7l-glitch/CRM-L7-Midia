@@ -2,7 +2,7 @@
  * Linhas do banco → contratos da API.
  * Toda consulta daqui roda dentro de comTenant: o RLS já filtrou o tenant.
  */
-import type { ContatoDTO, MensagemDTO, MidiaDTO, OportunidadeDTO, StatusComercial } from '../compartilhado/tipos.ts';
+import type { ContatoDTO, EtiquetaDTO, MensagemDTO, MidiaDTO, OportunidadeDTO, StatusComercial } from '../compartilhado/tipos.ts';
 
 type Linha = Record<string, unknown>;
 
@@ -11,8 +11,17 @@ export const isoObrig = (v: unknown): string => iso(v) ?? '';
 const num = (v: unknown): number | null => (v == null ? null : Number(v));
 const txt = (v: unknown): string | null => (v == null ? null : String(v));
 
+/** Etiquetas de um contato, como JSON (para subconsulta). `alias` é a tabela/alias do contato. */
+export const ETIQUETAS_SQL = (alias: string) => `(SELECT coalesce(json_agg(json_build_object('id', e.id, 'nome', e.nome, 'cor', e.cor) ORDER BY lower(e.nome)), '[]'::json)
+     FROM contato_etiqueta ce JOIN etiqueta e ON e.id = ce.etiqueta_id WHERE ce.contato_id = ${alias}.id)`;
+/** Valores dos campos personalizados de um contato, como objeto JSON. */
+export const CAMPOS_SQL = (alias: string) => `(SELECT coalesce(json_object_agg(v.campo_id, v.valor), '{}'::json)
+     FROM contato_campo_valor v WHERE v.contato_id = ${alias}.id)`;
+/** SELECT de contato com etiquetas e campos. Use com `WHERE ct.id = ...`. */
+export const SELECT_CONTATO = `SELECT ct.*, ${ETIQUETAS_SQL('ct')} AS etiquetas, ${CAMPOS_SQL('ct')} AS campos FROM contato ct`;
+
 export const SELECT_OPORTUNIDADE = `
-  SELECT o.*, c.nome AS contato_nome, c.telefone_e164 AS contato_telefone,
+  SELECT o.*, c.nome AS contato_nome, c.telefone_e164 AS contato_telefone, ${ETIQUETAS_SQL('c')} AS contato_etiquetas,
          e.nome AS etapa_nome, p.nome AS pipeline_nome, pa.proxima AS proxima_atividade, coalesce(pa.atrasada, false) AS atividade_atrasada, u.nome AS responsavel_nome, mp.nome AS motivo_nome
     FROM oportunidade o
     JOIN contato c ON c.id = o.contato_id
@@ -36,6 +45,7 @@ export function paraOportunidade(r: Linha): OportunidadeDTO {
     titulo: String(r['titulo']),
     contatoId: String(r['contato_id']),
     contatoNome: txt(r['contato_nome']),
+    contatoEtiquetas: (r['contato_etiquetas'] as EtiquetaDTO[] | undefined) ?? [],
     contatoTelefone: String(r['contato_telefone']),
     conversaId: txt(r['conversa_id']),
     anteriorId: txt(r['anterior_id']),
@@ -74,6 +84,8 @@ export function paraContato(r: Linha): ContatoDTO {
     origem: txt(r['origem']),
     criadoEm: isoObrig(r['criado_em']),
     atualizadoEm: isoObrig(r['atualizado_em']),
+    etiquetas: (r['etiquetas'] as EtiquetaDTO[] | undefined) ?? [],
+    campos: (r['campos'] as Record<string, string> | undefined) ?? {},
   };
 }
 

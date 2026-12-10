@@ -56,7 +56,7 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
   foram preservados, então restyle se faz lá, sem mexer nas telas. **A
   hachura que marca o que é simulado é trava de honestidade do produto:
   não remova.** Proposta aprovada pelo Patrick antes de aplicar.
-- **196 testes de integração contra Postgres real, 0 falhas; 96
+- **208 testes de integração contra Postgres real, 0 falhas; 100
   unitários; 12/12 no e2e.** Rode `npm run verificar` antes de
   considerar qualquer entrega terminada. Dois bugs que faziam a
   verificação mentir já foram corrigidos (09/12/2026): o `spawn` do
@@ -144,6 +144,16 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
    (que no celular também tem "Sair da conta"). PWA: `web/public/manifest.webmanifest`,
    ícones e `sw.js` — o service worker **não guarda cache de nada** (só instalar
    e mostrar aviso), para nunca mostrar dado velho nem deixar dado no aparelho.
+   **Etiquetas e campos personalizados do contato (C-06, 09/12/2026, aguardando
+   deploy):** etiquetas com cor (todos põem/tiram; criar/renomear/apagar só
+   admin/supervisor), filtro em Contatos e no Funil, etiquetar em massa, chips na
+   caixa e no cartão. Campos nos 6 tipos do MVP (texto, número, moeda, data,
+   lista, sim/não), validados em `server/compartilhado/campos.ts`; preencher é
+   editar contato (atendente só vê, F-05). Tipo do campo não muda depois de
+   criado; tirar opção da lista limpa quem a tinha. Exportação CSV ganha colunas
+   "Etiquetas" e uma por campo. Migração 0010; rotas `/api/etiquetas`,
+   `/api/campos`, `/api/contatos/:id/{etiquetas,campos}`, `/api/contatos/etiquetar`,
+   filtros `?etiqueta=` em `/api/contatos` e `/api/kanban`.
 3. C-12 — registro de eventos de conversão (ainda não iniciado).
 4. CI rodando a suíte de integração a cada commit.
 5. Mídia pela Uazapi e pela Evolution Go (hoje só pela Evolution API).
@@ -228,14 +238,14 @@ npm run demo             # roda local, Postgres embutido, dados de demo
 npm run demo:reset       # idem, zerando os dados
 npm run typecheck        # tsc --noEmit (backend + frontend)
 npm run test:unit        # testes unitários
-npm run test:integracao  # 196 testes contra Postgres real — rode sempre
+npm run test:integracao  # 208 testes contra Postgres real — rode sempre
 npm run test:e2e         # roteiro no Chromium
 npm run verificar        # typecheck + test + e2e — rode antes de entregar
 ```
 
 ### Antes de qualquer entrega
 1. `npm run typecheck` limpo.
-2. `npm run test:integracao` verde (196 testes hoje — se você adicionar
+2. `npm run test:integracao` verde (208 testes hoje — se você adicionar
    funcionalidade, adicione teste; se o número cair, pare e investigue).
 3. Se mudou frontend: `npx vite build web --emptyOutDir` sem erro.
 4. Revisar `git diff` antes de commitar — nenhum `.env`, nenhum token.

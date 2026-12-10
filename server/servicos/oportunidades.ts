@@ -150,13 +150,14 @@ export async function atualizarOportunidade(c: Cliente, id: string, p: PatchOpor
   return obterOportunidade(c, id);
 }
 
-export async function kanban(c: Cliente, funilId?: string | null): Promise<KanbanDTO> {
+export async function kanban(c: Cliente, funilId?: string | null, etiquetaId?: string | null): Promise<KanbanDTO> {
   const pipeline = funilId ? await obterFunil(c, funilId) : await pipelinePadrao(c);
   const abertas = await c.query(
     `${SELECT_OPORTUNIDADE}
       WHERE o.pipeline_id = $1 AND o.status_comercial = 'em_aberto'
+        AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM contato_etiqueta ce WHERE ce.contato_id = o.contato_id AND ce.etiqueta_id = $2))
       ORDER BY o.ultima_interacao_em DESC NULLS LAST, o.criada_em DESC`,
-    [pipeline.id],
+    [pipeline.id, etiquetaId ?? null],
   );
   const ops = abertas.rows.map(paraOportunidade);
   const totais = await c.query<{ aberto: string | null; fechado: string | null; recebido: string | null; n_abertas: number; n_ganhas: number }>(

@@ -18,6 +18,7 @@ import { api, ErroApi } from '../lib/api.ts';
 import { useApoio } from '../componentes/contexto.tsx';
 import { Carregando } from '../componentes/base.tsx';
 import { SecaoRespostasRapidas } from '../componentes/respostas.tsx';
+import { SecaoCampos, SecaoEtiquetas } from '../componentes/etiquetas.tsx';
 
 type StatusTela =
   | { tipo: 'carregando' }
@@ -270,6 +271,8 @@ export function Configuracoes() {
       </div>
 
       <SecaoRespostasRapidas />
+      <SecaoEtiquetas />
+      <SecaoCampos />
     </div>
   );
 }

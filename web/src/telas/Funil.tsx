@@ -9,6 +9,7 @@ import { useApoio } from '../componentes/contexto.tsx';
 import { GavetaOportunidade } from '../componentes/oportunidade.tsx';
 import { ModalEditarFunil, ModalNovoFunil } from '../componentes/funis.tsx';
 import { quando } from '../componentes/atividades.tsx';
+import { ListaEtiquetas, useEtiquetas } from '../componentes/etiquetas.tsx';
 
 export function Funil() {
   const avisar = useAviso();
@@ -19,7 +20,11 @@ export function Funil() {
   // Funil na tela: o da URL (?f=), se ainda existir; senão, o principal.
   const pedido = busca.get('f');
   const funilId = funis.some((f) => f.id === pedido) ? pedido! : principal.id;
-  const carga = useCarga(() => api.get<KanbanDTO>(`/api/kanban?funil=${funilId}`), [versao, funilId], 15000);
+  const etiquetaFiltro = busca.get('etiqueta') ?? '';
+  const etiquetas = useEtiquetas();
+  const carga = useCarga(
+    () => api.get<KanbanDTO>(`/api/kanban?funil=${funilId}${etiquetaFiltro ? `&etiqueta=${etiquetaFiltro}` : ''}`),
+    [versao, funilId, etiquetaFiltro], 15000);
   const [criando, setCriando] = useState(false);
   const [editando, setEditando] = useState(false);
   const [arrastando, setArrastando] = useState<string | null>(null);
@@ -58,12 +63,21 @@ export function Funil() {
           </button>
         ))}
       </div>
-      {perm.gerenciarConfig && (
-        <div className="barra-acoes">
-          <button type="button" className="btn btn-pequeno" onClick={() => setEditando(true)}>Editar funil</button>
-          <button type="button" className="btn btn-pequeno" onClick={() => setCriando(true)}>Novo funil</button>
-        </div>
-      )}
+      <div className="barra-acoes">
+        {etiquetas.length > 0 && (
+          <select className="entrada seletor-compacto" aria-label="Filtrar por etiqueta" value={etiquetaFiltro}
+            onChange={(e) => definirParametro('etiqueta', e.target.value || null)}>
+            <option value="">Todas as etiquetas</option>
+            {etiquetas.map((e) => <option key={e.id} value={e.id}>{e.nome}</option>)}
+          </select>
+        )}
+        {perm.gerenciarConfig && (
+          <>
+            <button type="button" className="btn btn-pequeno" onClick={() => setEditando(true)}>Editar funil</button>
+            <button type="button" className="btn btn-pequeno" onClick={() => setCriando(true)}>Novo funil</button>
+          </>
+        )}
+      </div>
       {criando && <ModalNovoFunil fechar={() => setCriando(false)} aoCriar={(f) => definirParametro('f', f.id)} />}
       {editando && <ModalEditarFunil funilId={funilId} fechar={() => setEditando(false)} aoApagar={() => definirParametro('f', null)} />}
     </div>
@@ -168,6 +182,7 @@ function Cartao({ op, movendo, arrastando, podeMover, aoIniciar, aoTerminar, abr
       </span>
       <span className="nome">{nomeOuTelefone(op.contatoNome, op.contatoTelefone)}</span>
       <span className="titulo">{op.titulo}</span>
+      <ListaEtiquetas lista={op.contatoEtiquetas} max={3} />
       <span className="base">
         <span className="valor">{op.valorEstimadoCents != null ? dinheiro(op.valorEstimadoCents) : 'Sem valor'}</span>
         <span>{tempoRelativo(op.ultimaInteracaoEm)}</span>

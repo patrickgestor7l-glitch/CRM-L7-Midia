@@ -10,6 +10,10 @@ import { comTenant, type ContextoTenant } from './db/conexao.ts';
 import { ErroHttp, Roteador, type Ctx } from './http/roteador.ts';
 import { autenticar, cookieExpirado, cookieSessao, encerrarSessao } from './auth/sessao.ts';
 import { RateLimiter } from './integracao/uazapi/webhook-auth.ts';
+import {
+  atualizarCampo, atualizarEtiqueta, criarCampo, criarEtiqueta, definirEtiquetasContato, etiquetarEmMassa,
+  excluirCampo, excluirEtiqueta, listarCampos, listarEtiquetas, salvarCamposContato,
+} from './servicos/etiquetas-campos.ts';
 import { atualizarResposta, criarResposta, excluirResposta, listarRespostas } from './servicos/respostas-rapidas.ts';
 import {
   atualizarAtividade, criarAtividade, excluirAtividade, listarAtividades, resumoAgenda, responsavelDaAtividade,
@@ -346,7 +350,8 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
   };
 
   r.get('/api/contatos', async (c) => ({
-    corpo: await comTenant(ctxDe(c), (db) => listarContatos(db, c.url.searchParams.get('busca')?.slice(0, 100))),
+    corpo: await comTenant(ctxDe(c), (db) => listarContatos(db, c.url.searchParams.get('busca')?.slice(0, 100), 200,
+      c.url.searchParams.get('etiqueta') ? uuid.parse(c.url.searchParams.get('etiqueta')) : null)),
   }));
 
   r.post('/api/contatos', async (c) => {
@@ -383,7 +388,7 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
   r.post('/api/contatos/exportar', async (c) => {
     const ctx = ctxDe(c);
     exigirAdmin(await obterPapel(ctx), 'exportar contatos');
-    const d = z.object({ ids: listaIds.optional(), busca: z.string().max(100).optional() }).strict().parse(c.corpo);
+    const d = z.object({ ids: listaIds.optional(), busca: z.string().max(100).optional(), etiquetaId: uuid.optional() }).strict().parse(c.corpo);
     const csv = await comTenant(ctx, (db) => exportarContatos(db, d));
     const hoje = new Date().toISOString().slice(0, 10);
     return {
@@ -490,6 +495,87 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
     return { status: 204 };
   });
 
+  // ───────────────────────── Etiquetas e campos personalizados ─────────────────────────
+  // Criar/renomear/apagar etiquetas e campos: admin/supervisor.
+  // Pôr/tirar etiqueta de um contato: todos (é marcação de trabalho).
+  // Preencher campo personalizado: quem edita contato (admin/supervisor, F-05).
+
+  r.get('/api/etiquetas', async (c) => ({ corpo: await comTenant(ctxDe(c), (db) => listarEtiquetas(db)) }));
+
+  const corEtiqueta = z.string().regex(/^#[0-9A-Fa-f]{6}$/, 'Cor inválida.');
+  r.post('/api/etiquetas', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'criar etiquetas');
+    const d = z.object({ nome: z.string().trim().min(1, 'Informe o nome.').max(40), cor: corEtiqueta.optional() }).strict().parse(c.corpo);
+    return { status: 201, corpo: await comTenant(ctx, (db) => criarEtiqueta(db, d)) };
+  });
+
+  r.patch('/api/etiquetas/:id', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'alterar etiquetas');
+    const d = z.object({ nome: z.string().trim().min(1).max(40).optional(), cor: corEtiqueta.optional() }).strict().parse(c.corpo);
+    return { corpo: await comTenant(ctx, (db) => atualizarEtiqueta(db, id(c), d)) };
+  });
+
+  r.post('/api/etiquetas/:id/excluir', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'apagar etiquetas');
+    await comTenant(ctx, (db) => excluirEtiqueta(db, id(c)));
+    return { status: 204 };
+  });
+
+  r.post('/api/contatos/:id/etiquetas', async (c) => {
+    const d = z.object({ etiquetas: z.array(uuid).max(50) }).strict().parse(c.corpo);
+    return { corpo: await comTenant(ctxDe(c), (db) => definirEtiquetasContato(db, id(c), d.etiquetas)) };
+  });
+
+  r.post('/api/contatos/etiquetar', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'etiquetar contatos em massa');
+    const d = z.object({ ids: listaIds, etiquetaId: uuid, remover: z.boolean().optional() }).strict().parse(c.corpo);
+    const n = await comTenant(ctx, (db) => etiquetarEmMassa(db, d.etiquetaId, d.ids, d.remover ?? false));
+    return { corpo: { alterados: n } };
+  });
+
+  r.get('/api/campos', async (c) => ({ corpo: await comTenant(ctxDe(c), (db) => listarCampos(db)) }));
+
+  r.post('/api/campos', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'criar campos personalizados');
+    const d = z.object({
+      nome: z.string().trim().min(1, 'Informe o nome.').max(60),
+      tipo: z.enum(['texto', 'numero', 'moeda', 'data', 'selecao', 'sim_nao']),
+      opcoes: z.array(z.string().max(80)).max(50).optional(),
+    }).strict().parse(c.corpo);
+    return { status: 201, corpo: await comTenant(ctx, (db) => criarCampo(db, d)) };
+  });
+
+  r.patch('/api/campos/:id', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'alterar campos personalizados');
+    const d = z.object({
+      nome: z.string().trim().min(1).max(60).optional(),
+      opcoes: z.array(z.string().max(80)).max(50).optional(),
+      ordem: z.number().int().min(0).max(10000).optional(),
+    }).strict().parse(c.corpo);
+    return { corpo: await comTenant(ctx, (db) => atualizarCampo(db, id(c), d)) };
+  });
+
+  r.post('/api/campos/:id/excluir', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'apagar campos personalizados');
+    await comTenant(ctx, (db) => excluirCampo(db, id(c)));
+    return { status: 204 };
+  });
+
+  r.post('/api/contatos/:id/campos', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'editar contatos');
+    const d = z.object({ valores: z.record(z.string().uuid(), z.union([z.string().max(1000), z.number(), z.boolean(), z.null()])) })
+      .strict().parse(c.corpo);
+    return { corpo: await comTenant(ctx, (db) => salvarCamposContato(db, id(c), d.valores)) };
+  });
+
   // ───────────────────────── Respostas rápidas ─────────────────────────
   // Todos usam; só admin/supervisor criam, editam e apagam.
 
@@ -529,7 +615,8 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
   r.get('/api/kanban', async (c) => {
     const funil = c.url.searchParams.get('funil');
     const funilId = funil ? uuid.parse(funil) : null;
-    return { corpo: await comTenant(ctxDe(c), (db) => kanban(db, funilId)) };
+    const etq = c.url.searchParams.get('etiqueta');
+    return { corpo: await comTenant(ctxDe(c), (db) => kanban(db, funilId, etq ? uuid.parse(etq) : null)) };
   });
 
   r.post('/api/oportunidades', async (c) => {

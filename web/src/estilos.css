@@ -605,3 +605,33 @@ textarea.entrada { resize: vertical; min-height: 72px; }
   .topo .acoes { gap: 6px; flex: none; }
   .topo .acoes .btn { padding-left: 10px; padding-right: 10px; }
 }
+
+/* ───────── Etiquetas e campos personalizados ───────── */
+.chip-etiqueta { display: inline-flex; align-items: center; gap: 3px; padding: 1px 8px; border-radius: 99px; font-size: 11.5px; font-weight: 650; line-height: 18px; white-space: nowrap; max-width: 160px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+.chip-etiqueta button { border: 0; background: none; color: inherit; padding: 0 0 0 2px; cursor: pointer; font-size: 14px; line-height: 1; opacity: .8; }
+.chip-etiqueta button:hover { opacity: 1; }
+.lista-etiquetas { display: inline-flex; flex-wrap: wrap; gap: 4px; vertical-align: middle; }
+.cartao .lista-etiquetas { display: flex; }
+.chip-mais { font-size: 11.5px; color: var(--tinta-3); font-weight: 600; }
+.editor-etiquetas { position: relative; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.btn-etiqueta { border: 1px dashed var(--linha-forte); background: none; border-radius: 99px; padding: 1px 9px; font: inherit; font-size: 12px; font-weight: 600; color: var(--tinta-2); cursor: pointer; }
+.btn-etiqueta:hover { border-color: var(--azul); color: var(--azul-forte); }
+.menu-etiquetas { position: absolute; top: calc(100% + 4px); left: 0; z-index: 40; min-width: 220px; max-height: 300px; overflow-y: auto; background: var(--superficie); border: 1px solid var(--linha-forte); border-radius: var(--r-md); box-shadow: 0 10px 30px rgba(15, 23, 42, .16); padding: 8px; display: grid; gap: 4px; }
+.menu-etiquetas p { margin: 4px; font-size: 13px; }
+.item-etiqueta { display: flex; gap: 8px; align-items: center; padding: 4px 6px; border-radius: var(--r-sm); cursor: pointer; }
+.item-etiqueta:hover { background: var(--superficie-2); }
+.nova-etiqueta { display: flex; gap: 6px; padding-top: 6px; border-top: 1px solid var(--linha); margin-top: 2px; }
+.nova-etiqueta .entrada { min-width: 0; padding-top: 5px; padding-bottom: 5px; font-size: 13px; }
+.campos-contato { display: grid; gap: 12px; }
+.campos-leitura { margin: 0; display: grid; gap: 8px; }
+.campos-leitura div { display: grid; gap: 1px; }
+.campos-leitura dt { font-size: 12.5px; font-weight: 600; color: var(--tinta-2); }
+.campos-leitura dd { margin: 0; font-size: 14px; }
+.lista-config { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.lista-config li { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 8px 12px; border: 1px solid var(--linha); border-radius: var(--r-sm); }
+.lista-config li .acoes-resposta { margin-left: auto; }
+.linha-form { display: flex; gap: 8px; }
+.linha-form .entrada { max-width: 320px; }
+.paleta { display: flex; gap: 5px; }
+.cor-opcao { width: 22px; height: 22px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; }
+.cor-opcao[aria-pressed='true'] { border-color: var(--tinta); box-shadow: 0 0 0 2px #fff inset; }
