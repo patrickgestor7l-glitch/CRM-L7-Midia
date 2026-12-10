@@ -389,6 +389,8 @@ export interface IntegracaoMetaDTO {
   recentes: {
     id: string;
     contato: string;
+    /** Nome do evento no Meta (Purchase ou o da regra). */
+    evento: string;
     valorCents: number | null;
     moeda: string;
     ocorridoEm: string;
@@ -396,4 +398,19 @@ export interface IntegracaoMetaDTO {
     erro: string | null;
     enviadoEm: string | null;
   }[];
+}
+
+/** Regra "quando X acontecer, mande o evento Y ao Meta" (adaptada do sistema antigo). */
+export interface RegraEventoMetaDTO {
+  id: string;
+  nomeEvento: string;
+  gatilho: 'etapa' | 'ganho' | 'perdido';
+  etapaId: string | null;
+  etapaNome: string | null;
+  funilNome: string | null;
+  valorModo: 'nenhum' | 'fixo' | 'oportunidade';
+  valorCents: number | null;
+  ativa: boolean;
+  /** Quantas vezes já disparou (oportunidades diferentes). */
+  disparos: number;
 }

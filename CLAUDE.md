@@ -56,7 +56,7 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
   foram preservados, então restyle se faz lá, sem mexer nas telas. **A
   hachura que marca o que é simulado é trava de honestidade do produto:
   não remova.** Proposta aprovada pelo Patrick antes de aplicar.
-- **238 testes de integração contra Postgres real, 0 falhas; 103
+- **241 testes de integração contra Postgres real, 0 falhas; 103
   unitários; 12/12 no e2e.** Rode `npm run verificar` antes de
   considerar qualquer entrega terminada. Dois bugs que faziam a
   verificação mentir já foram corrigidos (09/12/2026): o `spawn` do
@@ -207,6 +207,17 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
    (mock); confirmar com "Enviar teste" no Gerenciador de Eventos. Ajuste de
    valor depois de enviado (RN-EVT-06) ainda não existe. Migração 0015, rotas
    `/api/integracoes/meta{,/excluir,/teste,/entregas/:id/reenviar}`.
+   **Eventos do Meta por etapa do funil (09/12/2026, aguardando deploy):**
+   adaptado do `meta-capi` do sistema antigo do Patrick (repo
+   `vivid-revenue-view`), onde os eventos eram fixos no código. Aqui viram
+   cadastro (`regra_evento_meta`, Configurações, admin): nome do evento (padrão
+   ou personalizado), gatilho (chegar numa etapa — **ou numa mais adiante do
+   mesmo funil**, como o `max_stage_rank` antigo —, ganho ou perdido) e valor
+   (nenhum, fixo ou da oportunidade). Uma vez por oportunidade e regra (gatilho
+   `disparar_regras_meta`), mesma fila/entrega da venda. "Purchase" é reservado
+   (a venda já vai sozinha). Regra apagada fica com `excluida_em`. Migração 0016
+   (troca a chave única da venda por índice parcial); rotas
+   `/api/integracoes/meta/regras{,/:id,/:id/excluir}`.
 4. CI rodando a suíte de integração a cada commit.
 5. Mídia pela Uazapi e pela Evolution Go (hoje só pela Evolution API).
 6. ~~Iniciar conversa "do zero"~~ — feito (ver acima), falta teste real.
@@ -289,14 +300,14 @@ npm run demo             # roda local, Postgres embutido, dados de demo
 npm run demo:reset       # idem, zerando os dados
 npm run typecheck        # tsc --noEmit (backend + frontend)
 npm run test:unit        # testes unitários
-npm run test:integracao  # 238 testes contra Postgres real — rode sempre
+npm run test:integracao  # 241 testes contra Postgres real — rode sempre
 npm run test:e2e         # roteiro no Chromium
 npm run verificar        # typecheck + test + e2e — rode antes de entregar
 ```
 
 ### Antes de qualquer entrega
 1. `npm run typecheck` limpo.
-2. `npm run test:integracao` verde (238 testes hoje — se você adicionar
+2. `npm run test:integracao` verde (241 testes hoje — se você adicionar
    funcionalidade, adicione teste; se o número cair, pare e investigue).
 3. Se mudou frontend: `npx vite build web --emptyOutDir` sem erro.
 4. Revisar `git diff` antes de commitar — nenhum `.env`, nenhum token.

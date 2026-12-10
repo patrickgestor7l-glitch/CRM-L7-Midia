@@ -9,7 +9,7 @@
  */
 import { createHash } from 'node:crypto';
 import { comTenant, semTenant, type Cliente } from '../db/conexao.ts';
-import type { IntegracaoMetaDTO } from '../compartilhado/tipos.ts';
+import type { IntegracaoMetaDTO, RegraEventoMetaDTO } from '../compartilhado/tipos.ts';
 import { cifrarCredencial, decifrarCredencial } from '../lib/crypto.ts';
 import { ErroHttp, naoEncontrado } from '../http/roteador.ts';
 import { log } from '../lib/logger.ts';
@@ -36,6 +36,8 @@ export function hashTelefone(e164: string): string {
 export function montarEventoCompra(d: {
   eventoId: string; ocorridoEm: Date; telefoneE164: string; contatoId: string; valorCents: number | null; moeda: string;
   primeiroNome?: string | null;
+  /** Nome do evento de regra (etapa/ganho/perdido). Ausente = venda ("Purchase", sempre com valor). */
+  nomeEvento?: string | null;
 }): Record<string, unknown> {
   const userData: Record<string, string[]> = {
     ph: [hashTelefone(d.telefoneE164)],
@@ -43,13 +45,15 @@ export function montarEventoCompra(d: {
   };
   const fn = d.primeiroNome?.trim().toLowerCase();
   if (fn) userData['fn'] = [sha256(fn)];
+  const regra = Boolean(d.nomeEvento);
   return {
-    event_name: 'Purchase',
+    event_name: d.nomeEvento || 'Purchase',
     event_time: Math.floor(d.ocorridoEm.getTime() / 1000),
     event_id: d.eventoId,
     action_source: 'chat',
     user_data: userData,
-    custom_data: { currency: d.moeda, value: (d.valorCents ?? 0) / 100 },
+    // Evento de regra sem valor vai sem valor (como no sistema antigo); a venda sempre leva valor.
+    custom_data: regra && d.valorCents == null ? {} : { currency: d.moeda, value: (d.valorCents ?? 0) / 100 },
   };
 }
 
@@ -89,6 +93,7 @@ export async function obterIntegracaoMeta(c: Cliente, chaveDisponivel: boolean):
       WHERE destino = 'meta' AND atualizado_em > now() - interval '30 days' GROUP BY estado`);
   const recentes = await c.query(
     `SELECT e.id, e.estado, e.erro, e.enviado_em, e.tentativas, ev.ocorrido_em, ev.valor_cents, ev.moeda,
+            coalesce(ev.nome_evento, 'Purchase') AS nome_evento,
             coalesce(ct.nome, ct.telefone_e164) AS contato
        FROM entrega_conversao e
        JOIN evento_conversao ev ON ev.id = e.evento_id
@@ -108,6 +113,7 @@ export async function obterIntegracaoMeta(c: Cliente, chaveDisponivel: boolean):
     recentes: recentes.rows.map((r) => ({
       id: String(r['id']),
       contato: String(r['contato']),
+      evento: String(r['nome_evento']),
       valorCents: r['valor_cents'] == null ? null : Number(r['valor_cents']),
       moeda: String(r['moeda']),
       ocorridoEm: (r['ocorrido_em'] as Date).toISOString(),
@@ -182,9 +188,9 @@ export async function enviarTesteMeta(c: Cliente, codigoTeste: string, chaveMest
 async function processar(c: Cliente, id: string, chaveMestra: Buffer, cfg: ConfigMeta): Promise<'enviado' | 'falha' | 'adiado' | 'ignorado'> {
   const r = await c.query<{
     estado: string; tentativas: number; evento_id: string; ocorrido_em: Date; valor_cents: string | null; moeda: string;
-    contato_id: string; telefone_e164: string; nome: string | null; dataset_id: string | null; token_cifrado: string | null; ativa: boolean | null;
+    contato_id: string; telefone_e164: string; nome: string | null; nome_evento: string | null; dataset_id: string | null; token_cifrado: string | null; ativa: boolean | null;
   }>(
-    `SELECT e.estado, e.tentativas, ev.id AS evento_id, ev.ocorrido_em, ev.valor_cents, ev.moeda,
+    `SELECT e.estado, e.tentativas, ev.id AS evento_id, ev.ocorrido_em, ev.valor_cents, ev.moeda, ev.nome_evento,
             ct.id AS contato_id, ct.telefone_e164, ct.nome, m.dataset_id, m.token_cifrado, m.ativa
        FROM entrega_conversao e
        JOIN evento_conversao ev ON ev.id = e.evento_id
@@ -201,12 +207,13 @@ async function processar(c: Cliente, id: string, chaveMestra: Buffer, cfg: Confi
     return 'ignorado';
   }
   if (Date.now() / 1000 - x.ocorrido_em.getTime() / 1000 > IDADE_MAXIMA_S) {
-    await marcar('ignorado', 'Venda com mais de 7 dias: o Meta não aceita mais.');
+    await marcar('ignorado', 'Evento com mais de 7 dias: o Meta não aceita mais.');
     return 'ignorado';
   }
   const evento = montarEventoCompra({
     eventoId: x.evento_id, ocorridoEm: x.ocorrido_em, telefoneE164: x.telefone_e164, contatoId: x.contato_id,
     valorCents: x.valor_cents == null ? null : Number(x.valor_cents), moeda: x.moeda, primeiroNome: x.nome?.split(/\s+/)[0] ?? null,
+    nomeEvento: x.nome_evento,
   });
   const res = await postarMeta(cfg, x.dataset_id, decifrarCredencial(x.token_cifrado, chaveMestra), { data: [evento] });
   if (res.ok) {
@@ -260,4 +267,78 @@ export function iniciarWorkerConversoes(chaveMestra: Buffer, cfg: ConfigMeta = M
 export function pararWorkerConversoes(): void {
   if (timer) clearTimeout(timer);
   timer = null;
+}
+
+// ─────────────────────────── Regras: evento por etapa / ganho / perdido ───────────────────────────
+
+export interface DadosRegra {
+  nomeEvento: string;
+  gatilho: 'etapa' | 'ganho' | 'perdido';
+  etapaId: string | null;
+  valorModo: 'nenhum' | 'fixo' | 'oportunidade';
+  valorCents: number | null;
+  ativa: boolean;
+}
+
+function paraRegra(r: Record<string, unknown>): RegraEventoMetaDTO {
+  return {
+    id: String(r['id']), nomeEvento: String(r['nome_evento']), gatilho: r['gatilho'] as DadosRegra['gatilho'],
+    etapaId: (r['etapa_id'] as string | null) ?? null, etapaNome: (r['etapa_nome'] as string | null) ?? null,
+    funilNome: (r['funil_nome'] as string | null) ?? null,
+    valorModo: r['valor_modo'] as DadosRegra['valorModo'], valorCents: r['valor_cents'] == null ? null : Number(r['valor_cents']),
+    ativa: Boolean(r['ativa']), disparos: Number(r['disparos'] ?? 0),
+  };
+}
+
+const SELECT_REGRA = `
+  SELECT g.*, e.nome AS etapa_nome, p.nome AS funil_nome,
+         (SELECT count(*)::int FROM evento_conversao ev WHERE ev.regra_id = g.id) AS disparos
+    FROM regra_evento_meta g
+    LEFT JOIN etapa e ON e.id = g.etapa_id
+    LEFT JOIN pipeline p ON p.id = e.pipeline_id`;
+
+export async function listarRegrasMeta(c: Cliente): Promise<RegraEventoMetaDTO[]> {
+  const r = await c.query(`${SELECT_REGRA} WHERE g.excluida_em IS NULL ORDER BY g.criada_em`);
+  return r.rows.map(paraRegra);
+}
+
+async function validarRegra(c: Cliente, d: DadosRegra, ignorarId: string | null): Promise<void> {
+  if (d.nomeEvento.toLowerCase() === 'purchase') {
+    throw new ErroHttp(422, 'nome_reservado', 'A venda ganha já vai ao Meta como "Purchase" automaticamente. Escolha outro nome.');
+  }
+  if (d.gatilho === 'etapa') {
+    const e = await c.query('SELECT 1 FROM etapa WHERE id = $1 AND excluida_em IS NULL', [d.etapaId]);
+    if (!e.rows[0]) throw new ErroHttp(422, 'etapa_invalida', 'Escolha uma etapa do funil.');
+  }
+  if (d.valorModo === 'fixo' && d.valorCents == null) throw new ErroHttp(422, 'valor_obrigatorio', 'Informe o valor do evento.');
+  const dup = await c.query(
+    `SELECT 1 FROM regra_evento_meta WHERE excluida_em IS NULL AND lower(nome_evento) = lower($1)
+        AND gatilho = $2 AND etapa_id IS NOT DISTINCT FROM $3 AND id IS DISTINCT FROM $4`,
+    [d.nomeEvento, d.gatilho, d.etapaId, ignorarId]);
+  if (dup.rows[0]) throw new ErroHttp(409, 'regra_duplicada', 'Já existe uma regra igual.');
+}
+
+export async function criarRegraMeta(c: Cliente, d: DadosRegra): Promise<RegraEventoMetaDTO> {
+  await validarRegra(c, d, null);
+  const r = await c.query<{ id: string }>(
+    `INSERT INTO regra_evento_meta (empresa_id, nome_evento, gatilho, etapa_id, valor_modo, valor_cents, ativa)
+     VALUES (tenant_atual(), $1, $2, $3, $4, $5, $6) RETURNING id`,
+    [d.nomeEvento, d.gatilho, d.gatilho === 'etapa' ? d.etapaId : null, d.valorModo, d.valorModo === 'fixo' ? d.valorCents : null, d.ativa]);
+  return paraRegra((await c.query(`${SELECT_REGRA} WHERE g.id = $1`, [r.rows[0]!.id])).rows[0]!);
+}
+
+export async function atualizarRegraMeta(c: Cliente, id: string, d: DadosRegra): Promise<RegraEventoMetaDTO> {
+  await validarRegra(c, d, id);
+  const r = await c.query(
+    `UPDATE regra_evento_meta SET nome_evento = $2, gatilho = $3, etapa_id = $4, valor_modo = $5, valor_cents = $6, ativa = $7
+      WHERE id = $1 AND excluida_em IS NULL RETURNING id`,
+    [id, d.nomeEvento, d.gatilho, d.gatilho === 'etapa' ? d.etapaId : null, d.valorModo, d.valorModo === 'fixo' ? d.valorCents : null, d.ativa]);
+  if (!r.rows[0]) throw naoEncontrado('Regra não encontrada.');
+  return paraRegra((await c.query(`${SELECT_REGRA} WHERE g.id = $1`, [id])).rows[0]!);
+}
+
+/** Fica no banco (excluida_em): os eventos já disparados apontam para ela. */
+export async function excluirRegraMeta(c: Cliente, id: string): Promise<void> {
+  const r = await c.query('UPDATE regra_evento_meta SET excluida_em = now(), ativa = false WHERE id = $1 AND excluida_em IS NULL RETURNING id', [id]);
+  if (!r.rows[0]) throw naoEncontrado('Regra não encontrada.');
 }

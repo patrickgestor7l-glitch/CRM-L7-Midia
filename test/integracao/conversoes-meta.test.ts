@@ -174,3 +174,90 @@ test('montarEventoCompra: nome em hash e minúsculas; sem valor vira 0', () => {
   assert.deepEqual(e.user_data.fn, [createHash('sha256').update('ana').digest('hex')]);
   assert.equal(e.custom_data.value, 0);
 });
+
+describe('eventos por etapa do funil (adaptado do sistema antigo)', () => {
+  async function etapas(): Promise<{ id: string; nome: string; ordem: number; pipeline_id: string }[]> {
+    return (await b.admin.query(
+      `SELECT e.id, e.nome, e.ordem, e.pipeline_id FROM etapa e JOIN empresa em ON em.id = e.empresa_id
+        WHERE em.nome ILIKE '%Aurora%' AND e.excluida_em IS NULL
+          AND e.pipeline_id = (SELECT pipeline_id FROM oportunidade o JOIN empresa x ON x.id = o.empresa_id WHERE x.nome ILIKE '%Aurora%' LIMIT 1)
+        ORDER BY e.ordem`)).rows;
+  }
+  const eventosDe = async (op: string) => (await b.admin.query(
+    `SELECT ev.nome_evento, ev.valor_cents, e.estado FROM evento_conversao ev
+       LEFT JOIN entrega_conversao e ON e.evento_id = ev.id WHERE ev.oportunidade_id = $1 AND ev.tipo = 'regra' ORDER BY ev.nome_evento`, [op])).rows;
+
+  test('cadastro: só admin, nome válido, Purchase reservado, etapa obrigatória', async () => {
+    const [e1] = await etapas();
+    const base = { gatilho: 'etapa', etapaId: e1!.id, valorModo: 'nenhum', valorCents: null, ativa: true };
+    assert.equal((await atendente.post('/api/integracoes/meta/regras', { nomeEvento: 'Agendou', ...base })).status, 403);
+    assert.equal((await admin.post('/api/integracoes/meta/regras', { nomeEvento: 'com espaço', ...base })).status, 400);
+    assert.equal((await admin.post('/api/integracoes/meta/regras', { nomeEvento: 'Purchase', ...base })).status, 422);
+    assert.equal((await admin.post('/api/integracoes/meta/regras', { nomeEvento: 'Agendou', ...base, etapaId: null })).status, 422);
+    assert.equal((await horizonte.post('/api/integracoes/meta/regras', { nomeEvento: 'Agendou', ...base })).status, 422, 'etapa de outra empresa');
+  });
+
+  test('chegar na etapa (ou pular para uma depois dela) dispara uma vez só; ganho e perdido também', async () => {
+    await admin.post('/api/integracoes/meta', { datasetId: '123456789012', token: TOKEN, ativa: true });
+    const es = await etapas();
+    const agendado = es[1]!;
+    const r1 = await admin.post('/api/integracoes/meta/regras',
+      { nomeEvento: 'Schedule', gatilho: 'etapa', etapaId: agendado.id, valorModo: 'fixo', valorCents: 45000, ativa: true });
+    assert.equal(r1.status, 201, JSON.stringify(r1.corpo));
+    assert.equal((await admin.post('/api/integracoes/meta/regras',
+      { nomeEvento: 'LeadDesqualificado', gatilho: 'perdido', etapaId: null, valorModo: 'nenhum', valorCents: null, ativa: true })).status, 201);
+    assert.equal((await admin.post('/api/integracoes/meta/regras',
+      { nomeEvento: 'VendaFechada', gatilho: 'ganho', etapaId: null, valorModo: 'oportunidade', valorCents: null, ativa: true })).status, 201);
+
+    // Pula direto para a última etapa: o Schedule dispara mesmo assim (passou do agendado).
+    seq++;
+    const ct = (await admin.post('/api/contatos', { nome: 'Etapa Um', telefone: `(31) 92${String(seq).padStart(3, '0')}-5555` })).corpo;
+    const op = (await admin.post('/api/oportunidades', { contatoId: ct.id, titulo: 'Funil' })).corpo;
+    assert.equal((await eventosDe(op.id)).length, 0, 'na 1ª etapa, nada');
+    assert.equal((await admin.patch(`/api/oportunidades/${op.id}`, { etapaId: es[es.length - 1]!.id })).status, 200);
+    let ev = await eventosDe(op.id);
+    assert.deepEqual(ev.map((x) => x.nome_evento), ['Schedule']);
+    assert.equal(Number(ev[0].valor_cents), 45000);
+    assert.equal(ev[0].estado, 'pendente', 'entra na fila do Meta');
+    // Volta e avança de novo: não repete.
+    await admin.patch(`/api/oportunidades/${op.id}`, { etapaId: es[0]!.id });
+    await admin.patch(`/api/oportunidades/${op.id}`, { etapaId: agendado.id });
+    assert.equal((await eventosDe(op.id)).length, 1);
+    // Perdido.
+    const motivo = (await b.admin.query(`SELECT m.id FROM motivo_perda m JOIN empresa e ON e.id = m.empresa_id WHERE e.nome ILIKE '%Aurora%' LIMIT 1`)).rows[0].id;
+    assert.equal((await admin.patch(`/api/oportunidades/${op.id}`, { statusComercial: 'perdido', motivoPerdaId: motivo })).status, 200);
+    ev = await eventosDe(op.id);
+    assert.deepEqual(ev.map((x) => x.nome_evento), ['LeadDesqualificado', 'Schedule']);
+    assert.equal(ev[0].valor_cents, null);
+    // Reabre e ganha: VendaFechada com o valor da venda (e o Purchase automático continua).
+    await admin.patch(`/api/oportunidades/${op.id}`, { statusComercial: 'ganho', valorFechadoCents: 180000, dataVenda: hoje() });
+    ev = await eventosDe(op.id);
+    assert.deepEqual(ev.map((x) => x.nome_evento), ['LeadDesqualificado', 'Schedule', 'VendaFechada']);
+    assert.equal(Number(ev[2].valor_cents), 180000);
+
+    // Sai para o Meta com o nome da regra; sem valor → sem custom_data de valor.
+    recebidos.length = 0;
+    await despacharConversoes(CHAVE_MESTRA_TESTE, cfgMeta);
+    const nomes = recebidos.map((x) => x.corpo.data[0].event_name).sort();
+    assert.ok(['LeadDesqualificado', 'Purchase', 'Schedule', 'VendaFechada'].every((n) => nomes.includes(n)), nomes.join(','));
+    const desq = recebidos.find((x) => x.corpo.data[0].event_name === 'LeadDesqualificado')!.corpo.data[0];
+    assert.deepEqual(desq.custom_data, {});
+    const sched = recebidos.find((x) => x.corpo.data[0].event_name === 'Schedule')!.corpo.data[0];
+    assert.deepEqual(sched.custom_data, { currency: 'BRL', value: 450 });
+    const lista = (await admin.get('/api/integracoes/meta/regras')).corpo;
+    assert.equal(lista.find((x: { nomeEvento: string }) => x.nomeEvento === 'Schedule').disparos, 1);
+  });
+
+  test('regra desligada ou apagada não dispara', async () => {
+    const es = await etapas();
+    const r = (await admin.post('/api/integracoes/meta/regras',
+      { nomeEvento: 'Contato_Feito', gatilho: 'etapa', etapaId: es[1]!.id, valorModo: 'nenhum', valorCents: null, ativa: false })).corpo;
+    seq++;
+    const ct = (await admin.post('/api/contatos', { nome: 'Etapa Dois', telefone: `(31) 92${String(seq).padStart(3, '0')}-6666` })).corpo;
+    const op = (await admin.post('/api/oportunidades', { contatoId: ct.id, titulo: 'Funil' })).corpo;
+    await admin.patch(`/api/oportunidades/${op.id}`, { etapaId: es[1]!.id });
+    assert.ok(!(await eventosDe(op.id)).some((x) => x.nome_evento === 'Contato_Feito'));
+    assert.equal((await admin.post(`/api/integracoes/meta/regras/${r.id}/excluir`, {})).status, 204);
+    assert.ok(!(await admin.get('/api/integracoes/meta/regras')).corpo.some((x: { id: string }) => x.id === r.id));
+  });
+});

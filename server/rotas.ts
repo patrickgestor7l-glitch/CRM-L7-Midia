@@ -50,6 +50,7 @@ import {
   agendarMensagem, cancelarAgendada, cancelarCampanha, criarCampanha, listarAgendadas, listarCampanhas, MAX_DESTINATARIOS,
 } from './servicos/programados.ts';
 import {
+  atualizarRegraMeta, criarRegraMeta, excluirRegraMeta, listarRegrasMeta,
   enviarTesteMeta, excluirIntegracaoMeta, META_PADRAO, obterIntegracaoMeta, reenviarEntrega, salvarIntegracaoMeta, type ConfigMeta,
 } from './servicos/conversoes-meta.ts';
 import { definirRecebeLeads, ligarDistribuicao, obterDistribuicao } from './servicos/distribuicao.ts';
@@ -565,6 +566,41 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
     const ctx = ctxDe(c);
     exigirAdmin(await obterPapel(ctx), 'reenviar venda ao Meta');
     await comTenant(ctx, (db) => reenviarEntrega(db, id(c)));
+    return { status: 204 };
+  });
+
+  // Regras: evento do Meta por etapa do funil / ganho / perdido.
+  const regraMeta = z.object({
+    nomeEvento: z.string().trim().regex(/^[A-Za-z][A-Za-z0-9_]{1,39}$/,
+      'Nome do evento: só letras, números e _, começando por letra (ex.: LeadDesqualificado).'),
+    gatilho: z.enum(['etapa', 'ganho', 'perdido']),
+    etapaId: uuid.nullable(),
+    valorModo: z.enum(['nenhum', 'fixo', 'oportunidade']),
+    valorCents: centavos,
+    ativa: z.boolean(),
+  }).strict();
+
+  r.get('/api/integracoes/meta/regras', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'ver os eventos do Meta');
+    return { corpo: await comTenant(ctx, listarRegrasMeta) };
+  });
+  r.post('/api/integracoes/meta/regras', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'cadastrar eventos do Meta');
+    const d = regraMeta.parse(c.corpo);
+    return { status: 201, corpo: await comTenant(ctx, (db) => criarRegraMeta(db, d)) };
+  });
+  r.patch('/api/integracoes/meta/regras/:id', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'editar eventos do Meta');
+    const d = regraMeta.parse(c.corpo);
+    return { corpo: await comTenant(ctx, (db) => atualizarRegraMeta(db, id(c), d)) };
+  });
+  r.post('/api/integracoes/meta/regras/:id/excluir', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'apagar eventos do Meta');
+    await comTenant(ctx, (db) => excluirRegraMeta(db, id(c)));
     return { status: 204 };
   });
 
