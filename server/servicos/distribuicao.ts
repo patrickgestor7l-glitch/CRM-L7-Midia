@@ -13,7 +13,7 @@ interface Fila { id: string; nome: string }
 
 async function fila(c: Cliente): Promise<Fila[]> {
   return (await c.query<Fila>(
-    'SELECT id, nome FROM usuario WHERE ativo AND recebe_leads ORDER BY lower(nome), id')).rows;
+    'SELECT id, nome FROM usuario WHERE ativo AND recebe_leads AND NOT suporte ORDER BY lower(nome), id')).rows;
 }
 
 function seguinte(lista: Fila[], ultimo: string | null): Fila | null {
@@ -52,7 +52,7 @@ export async function distribuirLead(c: Cliente, conversaId: string, oportunidad
 export async function obterDistribuicao(c: Cliente): Promise<DistribuicaoDTO> {
   const cfg = await config(c, false);
   const usuarios = await c.query<{ id: string; nome: string; papel: DistribuicaoDTO['usuarios'][number]['papel']; recebe_leads: boolean }>(
-    'SELECT id, nome, papel, recebe_leads FROM usuario WHERE ativo ORDER BY lower(nome), id');
+    'SELECT id, nome, papel, recebe_leads FROM usuario WHERE ativo AND NOT suporte ORDER BY lower(nome), id');
   const proximo = seguinte(await fila(c), cfg.ultimo);
   return {
     ativa: cfg.ativa,

@@ -42,7 +42,7 @@ export interface Ctx {
 export interface Resposta {
   status?: number;
   corpo?: unknown;
-  headers?: Record<string, string>;
+  headers?: Record<string, string | string[]>;
   /** Resposta binária (arquivo). Quando presente, `corpo` é ignorado. */
   binario?: Buffer;
 }
@@ -128,7 +128,7 @@ export const CABECALHOS_SEGURANCA: Record<string, string> = {
   'X-Frame-Options': 'DENY',
 };
 
-export function responderJson(res: ServerResponse, status: number, corpo: unknown, headers: Record<string, string> = {}) {
+export function responderJson(res: ServerResponse, status: number, corpo: unknown, headers: Record<string, string | string[]> = {}) {
   const texto = corpo === undefined ? '' : JSON.stringify(corpo);
   res.writeHead(status, {
     ...CABECALHOS_SEGURANCA,
@@ -165,6 +165,14 @@ export function erroParaResposta(e: unknown, correlationId: string): { status: n
   }
   if (pgErr?.code === '23514' && pgErr.constraint === 'perdido_exige_motivo') {
     return { status: 422, corpo: { erro: 'perda_sem_motivo', mensagem: 'Para marcar como perdido, escolha o motivo da perda.' } };
+  }
+  // Regras de negócio levantadas pelas funções do banco (0017): P0403/P0404/P0422.
+  const porCodigo: Record<string, [number, string]> = {
+    P0403: [403, 'sem_permissao'], P0404: [404, 'nao_encontrado'], P0422: [422, 'regra_de_negocio'],
+  };
+  const mapeado = pgErr?.code ? porCodigo[pgErr.code] : undefined;
+  if (mapeado) {
+    return { status: mapeado[0], corpo: { erro: mapeado[1], mensagem: (e as Error).message } };
   }
   if (pgErr?.code === '23503') {
     return { status: 422, corpo: { erro: 'referencia_invalida', mensagem: 'Um dos registros relacionados não existe nesta empresa.' } };

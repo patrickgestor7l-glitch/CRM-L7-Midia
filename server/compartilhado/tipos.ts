@@ -38,6 +38,43 @@ export interface SessaoDTO {
   simuladorDisponivel: boolean;
   /** Permissões derivadas do papel, prontas para uso no frontend. */
   permissoes: PermissoesDTO;
+  /** Dono da plataforma (agência): vê o painel Clientes. */
+  operador: boolean;
+  /** Esta sessão é a agência dentro do CRM do cliente (acesso de suporte). */
+  suporte: { iniciadoEm: string; expiraEm: string } | null;
+  /** A agência está acessando o CRM desta empresa agora (aviso para o cliente). */
+  acessoAgencia: { desde: string; nome: string } | null;
+}
+
+export interface ClienteAgenciaDTO {
+  id: string;
+  nome: string;
+  bloqueado: boolean;
+  bloqueadoEm: string | null;
+  criadoEm: string;
+  demonstracao: boolean;
+  /** A própria empresa da agência (não se bloqueia nem se acessa como suporte). */
+  daAgencia: boolean;
+  usuarios: number;
+  contatos: number;
+  ultimoAcesso: string | null;
+}
+
+export interface MembroEquipeDTO {
+  id: string;
+  nome: string;
+  email: string;
+  papel: Papel;
+  ativo: boolean;
+  voce: boolean;
+}
+
+export interface AcessoSuporteDTO {
+  id: string;
+  operadorNome: string;
+  iniciadoEm: string;
+  encerradoEm: string | null;
+  expiraEm: string;
 }
 
 export interface EtapaDTO {

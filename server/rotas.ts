@@ -8,7 +8,12 @@ import { z } from 'zod';
 import type { Papel, PermissoesDTO, SessaoDTO } from './compartilhado/tipos.ts';
 import { comTenant, type ContextoTenant } from './db/conexao.ts';
 import { ErroHttp, Roteador, type Ctx } from './http/roteador.ts';
-import { autenticar, cookieExpirado, cookieSessao, encerrarSessao } from './auth/sessao.ts';
+import {
+  autenticar, COOKIE_AGENCIA, cookieAgencia, cookieAgenciaExpirado, cookieExpirado, cookieSessao, cookieSessaoSuporte,
+  ehOperador, encerrarSessao, hashToken, iniciarSessaoSuporte, sessaoDeSuporte, validarSessao,
+} from './auth/sessao.ts';
+import { bloquearCliente, criarCliente, listarClientes } from './servicos/plataforma.ts';
+import { atualizarMembro, criarMembro, definirSenha, listarAcessosSuporte, listarEquipe } from './servicos/equipe.ts';
 import { RateLimiter } from './integracao/uazapi/webhook-auth.ts';
 import {
   atualizarCampo, atualizarEtiqueta, criarCampo, criarEtiqueta, definirEtiquetasContato, etiquetarEmMassa,
@@ -173,12 +178,17 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
 
   r.post('/api/sessao/encerrar', async (c) => {
     if (c.sessao) await encerrarSessao(c.sessao.tokenHash);
-    return { status: 204, headers: { 'Set-Cookie': cookieExpirado(o.cookieSeguro) } };
+    // Saindo de dentro de um cliente, encerra também a sessão da agência guardada.
+    const agencia = c.cookies[COOKIE_AGENCIA];
+    if (agencia && agencia.length <= 200) await encerrarSessao(hashToken(agencia));
+    return { status: 204, headers: { 'Set-Cookie': [cookieExpirado(o.cookieSeguro), cookieAgenciaExpirado(o.cookieSeguro)] } };
   }, { publica: true });
 
   r.get('/api/sessao', async (c) => {
     const ctx = ctxDe(c);
-    return {
+    const suporte = await sessaoDeSuporte(c.sessao!.tokenHash);
+    const operador = suporte ? false : await ehOperador(ctx.usuarioId!);
+    const resp = {
       corpo: await comTenant(ctx, async (db) => {
         const u = await db.query<{ id: string; nome: string; email: string; papel: Papel }>(
           'SELECT id, nome, email, papel FROM usuario WHERE id = $1', [ctx.usuarioId],
@@ -191,10 +201,111 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
           empresa: { id: emp.id, nome: emp.nome, modoDemo: emp.modo_demo, timezone: emp.timezone },
           simuladorDisponivel: o.simuladorPermitido && emp.modo_demo === true,
           permissoes: derivarPermissoes(usr.papel),
+          operador: false,
+          suporte: null,
+          acessoAgencia: null,
         };
+        const a = await db.query<{ iniciado_em: Date; operador_nome: string }>(
+          `SELECT iniciado_em, operador_nome FROM acesso_suporte
+            WHERE encerrado_em IS NULL AND expira_em > now() ORDER BY iniciado_em LIMIT 1`);
+        if (a.rows[0]) s.acessoAgencia = { desde: a.rows[0].iniciado_em.toISOString(), nome: a.rows[0].operador_nome };
+        s.operador = operador;
+        s.suporte = suporte;
         return s;
       }),
     };
+    return resp;
+  });
+
+  // ───────────────────────── Painel da agência ─────────────────────────
+  // Quem é operador é conferido no BANCO (plataforma_*); aqui só se repassa
+  // o usuário da sessão. Dentro de um cliente (suporte) o usuário é o
+  // "Suporte" daquela empresa, que não é operador — o painel fica fechado.
+
+  r.get('/api/plataforma/clientes', async (c) => ({ corpo: await listarClientes(ctxDe(c).usuarioId!) }));
+
+  r.post('/api/plataforma/clientes', async (c) => {
+    const d = z.object({
+      empresa: z.string().trim().min(2).max(120),
+      adminNome: z.string().trim().min(2).max(120),
+      adminEmail: z.string().trim().email().max(200),
+      senha: z.string().min(8, 'A senha precisa de pelo menos 8 caracteres.').max(200),
+    }).parse(c.corpo);
+    return { status: 201, corpo: await criarCliente(ctxDe(c).usuarioId!, d) };
+  });
+
+  r.post('/api/plataforma/clientes/:id/bloquear', async (c) => {
+    const d = z.object({ bloquear: z.boolean() }).parse(c.corpo);
+    await bloquearCliente(ctxDe(c).usuarioId!, id(c), d.bloquear);
+    return { status: 204 };
+  });
+
+  r.post('/api/plataforma/clientes/:id/acessar', async (c) => {
+    const ctx = ctxDe(c);
+    if (await sessaoDeSuporte(c.sessao!.tokenHash)) {
+      throw new ErroHttp(422, 'ja_em_suporte', 'Volte ao painel da agência antes de entrar em outro cliente.');
+    }
+    const token = await iniciarSessaoSuporte(ctx.usuarioId!, id(c));
+    const tokenAgencia = c.cookies['crm_sessao']!;
+    return {
+      status: 204,
+      headers: { 'Set-Cookie': [cookieSessaoSuporte(token, o.cookieSeguro), cookieAgencia(tokenAgencia, o.cookieSeguro)] },
+    };
+  });
+
+  r.post('/api/plataforma/voltar', async (c) => {
+    const agencia = c.cookies[COOKIE_AGENCIA];
+    const sessaoAgencia = await validarSessao(agencia);
+    if (!agencia || !sessaoAgencia || !(await ehOperador(sessaoAgencia.usuarioId))) {
+      throw new ErroHttp(401, 'nao_autenticado', 'Sua sessão da agência expirou. Entre de novo.');
+    }
+    if (c.sessao && (await sessaoDeSuporte(c.sessao.tokenHash))) await encerrarSessao(c.sessao.tokenHash);
+    return { status: 204, headers: { 'Set-Cookie': [cookieSessao(agencia, o.cookieSeguro), cookieAgenciaExpirado(o.cookieSeguro)] } };
+  }, { publica: true });
+
+  // ───────────────────────── Equipe (logins) ─────────────────────────
+  // Só admin (supervisor não cria logins). A agência faz o mesmo pelo acesso
+  // de suporte, em que entra como admin.
+
+  async function exigirSoAdmin(ctx: ContextoTenant): Promise<void> {
+    if ((await obterPapel(ctx)) !== 'admin') {
+      throw new ErroHttp(403, 'sem_permissao', 'Apenas administradores podem cuidar dos logins da equipe.');
+    }
+  }
+  const papel = z.enum(['admin', 'supervisor', 'atendente']);
+  const senha = z.string().min(8, 'A senha precisa de pelo menos 8 caracteres.').max(200);
+
+  r.get('/api/equipe', async (c) => {
+    const ctx = ctxDe(c);
+    await exigirSoAdmin(ctx);
+    return { corpo: await comTenant(ctx, async (db) => ({ membros: await listarEquipe(db, ctx), acessos: await listarAcessosSuporte(db) })) };
+  });
+
+  r.post('/api/equipe', async (c) => {
+    const ctx = ctxDe(c);
+    await exigirSoAdmin(ctx);
+    const d = z.object({
+      nome: z.string().trim().min(2).max(120), email: z.string().trim().email().max(200), papel, senha,
+    }).parse(c.corpo);
+    return { status: 201, corpo: await comTenant(ctx, (db) => criarMembro(db, ctx, d)) };
+  });
+
+  r.patch('/api/equipe/:id', async (c) => {
+    const ctx = ctxDe(c);
+    await exigirSoAdmin(ctx);
+    const d = z.object({
+      nome: z.string().trim().min(2).max(120).optional(), email: z.string().trim().email().max(200).optional(),
+      papel: papel.optional(), ativo: z.boolean().optional(),
+    }).parse(c.corpo);
+    return { corpo: await comTenant(ctx, (db) => atualizarMembro(db, ctx, id(c), d)) };
+  });
+
+  r.post('/api/equipe/:id/senha', async (c) => {
+    const ctx = ctxDe(c);
+    await exigirSoAdmin(ctx);
+    const d = z.object({ senha }).parse(c.corpo);
+    await comTenant(ctx, (db) => definirSenha(db, id(c), d.senha));
+    return { status: 204 };
   });
 
   // ───────────────────────── Cadastros de apoio ─────────────────────────

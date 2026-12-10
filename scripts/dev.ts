@@ -45,6 +45,7 @@ process.stdout.write(`
   Logins de demonstração (senha: ${SENHA_DEMO})
     ${USUARIOS_DEMO.aurora.map((u) => `${u.email.padEnd(24)} ${u.nome} — Clínica Aurora`).join('\n    ')}
     ${USUARIOS_DEMO.horizonte.map((u) => `${u.email.padEnd(24)} ${u.nome} — Loja Horizonte`).join('\n    ')}
+    ${USUARIOS_DEMO.agencia.map((u) => `${u.email.padEnd(24)} ${u.nome} — a agência (painel Clientes)`).join('\n    ')}
 
   Ctrl+C para encerrar. Os dados ficam salvos em .data/postgres.
 

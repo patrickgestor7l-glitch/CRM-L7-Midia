@@ -67,3 +67,48 @@ export function cookieSessao(token: string, seguro: boolean): string {
 export function cookieExpirado(seguro: boolean): string {
   return [`${COOKIE_SESSAO}=`, 'Path=/', 'HttpOnly', 'SameSite=Strict', 'Max-Age=0', ...(seguro ? ['Secure'] : [])].join('; ');
 }
+
+// ───────────── Acesso de suporte da agência ─────────────
+
+/** Guarda a sessão da agência enquanto ela está dentro do CRM de um cliente. */
+export const COOKIE_AGENCIA = 'crm_agencia';
+export const DURACAO_SUPORTE_MS = 2 * 60 * 60 * 1000;
+
+function montarCookie(nome: string, valor: string, maxAgeS: number, seguro: boolean): string {
+  return [`${nome}=${valor}`, 'Path=/', 'HttpOnly', 'SameSite=Strict', `Max-Age=${maxAgeS}`, ...(seguro ? ['Secure'] : [])].join('; ');
+}
+
+export function cookieAgencia(token: string, seguro: boolean): string {
+  return montarCookie(COOKIE_AGENCIA, token, Math.floor(DURACAO_SESSAO_MS / 1000), seguro);
+}
+
+export function cookieAgenciaExpirado(seguro: boolean): string {
+  return montarCookie(COOKIE_AGENCIA, '', 0, seguro);
+}
+
+export function cookieSessaoSuporte(token: string, seguro: boolean): string {
+  return montarCookie(COOKIE_SESSAO, token, Math.floor(DURACAO_SUPORTE_MS / 1000), seguro);
+}
+
+/** Abre a sessão de suporte (o banco confere se quem pede é operador). */
+export async function iniciarSessaoSuporte(operadorId: string, empresaId: string): Promise<string> {
+  const token = randomBytes(32).toString('base64url');
+  await semTenant((c) =>
+    c.query('SELECT plataforma_iniciar_suporte($1, $2, $3, $4)', [
+      operadorId, empresaId, hashToken(token), new Date(Date.now() + DURACAO_SUPORTE_MS),
+    ]),
+  );
+  return token;
+}
+
+export async function sessaoDeSuporte(tokenHash: string): Promise<{ iniciadoEm: string; expiraEm: string } | null> {
+  const r = await semTenant((c) =>
+    c.query<{ iniciado_em: Date; expira_em: Date }>('SELECT * FROM auth_sessao_suporte($1)', [tokenHash]));
+  const l = r.rows[0];
+  return l ? { iniciadoEm: l.iniciado_em.toISOString(), expiraEm: l.expira_em.toISOString() } : null;
+}
+
+export async function ehOperador(usuarioId: string): Promise<boolean> {
+  const r = await semTenant((c) => c.query<{ ok: boolean }>('SELECT plataforma_eh_operador($1) AS ok', [usuarioId]));
+  return r.rows[0]?.ok === true;
+}

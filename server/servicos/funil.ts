@@ -216,7 +216,7 @@ export async function excluirEtapa(c: Cliente, id: string, destinoEtapaId: strin
 
 export async function listarUsuarios(c: Cliente): Promise<UsuarioDTO[]> {
   const r = await c.query<UsuarioDTO>(
-    'SELECT id, nome, email, papel FROM usuario WHERE ativo ORDER BY nome',
+    'SELECT id, nome, email, papel FROM usuario WHERE ativo AND NOT suporte ORDER BY nome',
   );
   return r.rows;
 }

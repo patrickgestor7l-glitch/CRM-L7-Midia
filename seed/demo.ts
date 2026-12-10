@@ -19,6 +19,8 @@ export const USUARIOS_DEMO = {
     { nome: 'Carla Mendes', email: 'carla@aurora.demo', papel: 'atendente' },
   ],
   horizonte: [{ nome: 'Diego Ramos', email: 'diego@horizonte.demo', papel: 'admin' }],
+  /** A agência (dona da plataforma): vê o painel Clientes. */
+  agencia: [{ nome: 'Equipe L7', email: 'agencia@l7.demo', papel: 'admin' }],
 } as const;
 
 const ETAPAS = [
@@ -221,6 +223,12 @@ async function popularEmpresa(
   return empresaId;
 }
 
+async function popularAgencia(c: pg.Client, senhaHash: string): Promise<void> {
+  await popularEmpresa(c, 'L7 Mídia (agência)', USUARIOS_DEMO.agencia, [], senhaHash);
+  await c.query(`INSERT INTO operador_plataforma (usuario_id)
+                 SELECT usuario_id FROM credencial WHERE email = $1`, [USUARIOS_DEMO.agencia[0].email]);
+}
+
 export async function popularDemo(urlAdminNoBanco: string, log: (m: string) => void = () => {}): Promise<boolean> {
   if (process.env['NODE_ENV'] === 'production') {
     throw new Error('Seed de demonstração recusado: NODE_ENV=production.');
@@ -230,14 +238,24 @@ export async function popularDemo(urlAdminNoBanco: string, log: (m: string) => v
   try {
     await c.query('SET ROLE crm_owner');
     const ja = await c.query('SELECT 1 FROM empresa WHERE modo_demo LIMIT 1');
+    const senhaHash = await gerarHashSenha(SENHA_DEMO);
     if (ja.rowCount) {
-      log('dados de demonstração já existem — nada a fazer');
+      // Bancos de demo anteriores ao painel da agência ganham a empresa da agência.
+      const temAgencia = await c.query('SELECT 1 FROM credencial WHERE email = $1', [USUARIOS_DEMO.agencia[0].email]);
+      if (!temAgencia.rowCount) {
+        await c.query('BEGIN');
+        await popularAgencia(c, senhaHash);
+        await c.query('COMMIT');
+        log('empresa da agência (demo) criada');
+      } else {
+        log('dados de demonstração já existem — nada a fazer');
+      }
       return false;
     }
-    const senhaHash = await gerarHashSenha(SENHA_DEMO);
     await c.query('BEGIN');
     await popularEmpresa(c, 'Clínica Aurora Estética', USUARIOS_DEMO.aurora, LEADS_AURORA, senhaHash);
     await popularEmpresa(c, 'Loja Horizonte Móveis', USUARIOS_DEMO.horizonte, LEADS_HORIZONTE, senhaHash);
+    await popularAgencia(c, senhaHash);
     await c.query('COMMIT');
     log('dados de demonstração criados (2 empresas, mensagens todas marcadas como simuladas)');
     return true;

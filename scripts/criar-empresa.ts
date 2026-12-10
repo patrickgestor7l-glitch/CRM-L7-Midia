@@ -3,7 +3,10 @@
  * e o funil padrão. Diferente do seed de demonstração: nenhum lead fictício,
  * nenhuma mensagem, modo_demo=false (o simulador não existe aqui).
  *
- * Idempotente: se o e-mail do admin já tem credencial, não faz nada.
+ * Idempotente: se o e-mail do admin já tem credencial, não cria nada de novo.
+ *
+ * Esse admin é o dono da plataforma (a agência): ele é sempre marcado como
+ * operador — quem vê o painel "Clientes", cadastra, bloqueia e acessa clientes.
  *
  * Uso (via env ou flags):
  *   NOME_EMPRESA, ADMIN_NOME, ADMIN_EMAIL, ADMIN_SENHA
@@ -53,8 +56,13 @@ async function main(): Promise<void> {
     await c.query('SET ROLE crm_owner');
 
     const ja = await c.query('SELECT 1 FROM credencial WHERE email = $1', [adminEmail]);
+    const marcarOperador = () => c.query(
+      `INSERT INTO operador_plataforma (usuario_id)
+       SELECT usuario_id FROM credencial WHERE email = $1
+       ON CONFLICT (usuario_id) DO NOTHING`, [adminEmail]);
     if (ja.rowCount) {
-      process.stdout.write(`  · já existe credencial para ${adminEmail} — nada a fazer\n`);
+      await marcarOperador();
+      process.stdout.write(`  · já existe credencial para ${adminEmail} — mantida (operador da plataforma)\n`);
       return;
     }
 
@@ -81,6 +89,7 @@ async function main(): Promise<void> {
     for (const [i, m] of MOTIVOS.entries()) {
       await c.query(`INSERT INTO motivo_perda (empresa_id, nome, ordem) VALUES ($1, $2, $3)`, [empresaId, m, i]);
     }
+    await marcarOperador();
     await c.query('COMMIT');
     process.stdout.write(`  · empresa "${nomeEmpresa}" e admin ${adminEmail} criados\n`);
   } catch (e) {

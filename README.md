@@ -46,6 +46,7 @@ Senha de todos: **`demo1234`**. Na tela de login há atalhos para entrar com um 
 | bruno@aurora.demo | Bruno Costa (atendente) | Clínica Aurora Estética |
 | carla@aurora.demo | Carla Mendes (atendente) | Clínica Aurora Estética |
 | diego@horizonte.demo | Diego Ramos (admin) | Loja Horizonte Móveis |
+| agencia@l7.demo | Equipe L7 (admin, operador da plataforma) | L7 Mídia (agência) — vê o painel Clientes |
 
 Existem **duas empresas** de propósito: entrando como Diego, nada da Clínica Aurora aparece. É assim que o isolamento pode ser conferido no navegador.
 

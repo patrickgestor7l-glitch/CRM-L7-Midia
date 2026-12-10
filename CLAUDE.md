@@ -56,7 +56,7 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
   foram preservados, então restyle se faz lá, sem mexer nas telas. **A
   hachura que marca o que é simulado é trava de honestidade do produto:
   não remova.** Proposta aprovada pelo Patrick antes de aplicar.
-- **241 testes de integração contra Postgres real, 0 falhas; 103
+- **246 testes de integração contra Postgres real, 0 falhas; 103
   unitários; 12/12 no e2e.** Rode `npm run verificar` antes de
   considerar qualquer entrega terminada. Dois bugs que faziam a
   verificação mentir já foram corrigidos (09/12/2026): o `spawn` do
@@ -218,6 +218,23 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
    (a venda já vai sozinha). Regra apagada fica com `excluida_em`. Migração 0016
    (troca a chave única da venda por índice parcial); rotas
    `/api/integracoes/meta/regras{,/:id,/:id/excluir}`.
+   **Painel da agência e logins (10/12/2026, aguardando deploy):** cada cliente
+   da L7 é uma empresa (isolada pelo RLS de sempre). Operador da plataforma =
+   tabela `operador_plataforma` (sem privilégio para `crm_app`); o `ADMIN_EMAIL`
+   da stack vira operador no boot (`scripts/criar-empresa.ts`). Tela **Clientes**
+   (só operador): cadastrar cliente (empresa + admin + funil padrão), bloquear/
+   liberar (bloqueado não entra e as sessões caem; nada é apagado) e **Acessar**
+   (decisão do Patrick: a agência entra no CRM do cliente, com registro e aviso
+   visível ao cliente). O acesso usa um usuário oculto "Suporte <agência>"
+   (`usuario.suporte`) da própria empresa do cliente, sessão de 2 h ligada a
+   `acesso_suporte`; a sessão da agência fica no cookie `crm_agencia` até
+   "Voltar ao painel". **Equipe** em Configurações (só papel admin; decisão do
+   Patrick: o admin do cliente e a agência cuidam dos logins): criar login,
+   mudar papel, desativar, trocar senha (derruba as sessões da pessoa); sempre
+   sobra 1 admin. Senha só pelas funções `plataforma_criar_empresa`/
+   `equipe_definir_credencial` (SECURITY DEFINER). Migração 0017; rotas
+   `/api/plataforma/{clientes,clientes/:id/{bloquear,acessar},voltar}`,
+   `/api/equipe{,/:id,/:id/senha}`. Demo: `agencia@l7.demo`.
 4. CI rodando a suíte de integração a cada commit.
 5. Mídia pela Uazapi e pela Evolution Go (hoje só pela Evolution API).
 6. ~~Iniciar conversa "do zero"~~ — feito (ver acima), falta teste real.
@@ -300,14 +317,14 @@ npm run demo             # roda local, Postgres embutido, dados de demo
 npm run demo:reset       # idem, zerando os dados
 npm run typecheck        # tsc --noEmit (backend + frontend)
 npm run test:unit        # testes unitários
-npm run test:integracao  # 241 testes contra Postgres real — rode sempre
+npm run test:integracao  # 246 testes contra Postgres real — rode sempre
 npm run test:e2e         # roteiro no Chromium
 npm run verificar        # typecheck + test + e2e — rode antes de entregar
 ```
 
 ### Antes de qualquer entrega
 1. `npm run typecheck` limpo.
-2. `npm run test:integracao` verde (241 testes hoje — se você adicionar
+2. `npm run test:integracao` verde (246 testes hoje — se você adicionar
    funcionalidade, adicione teste; se o número cair, pare e investigue).
 3. Se mudou frontend: `npx vite build web --emptyOutDir` sem erro.
 4. Revisar `git diff` antes de commitar — nenhum `.env`, nenhum token.

@@ -22,6 +22,7 @@ import { SecaoCampos, SecaoEtiquetas } from '../componentes/etiquetas.tsx';
 import { SecaoDistribuicao } from '../componentes/distribuicao.tsx';
 import { SecaoCampanhas } from '../componentes/programados.tsx';
 import { SecaoMeta, SecaoRegrasMeta } from '../componentes/meta.tsx';
+import { SecaoEquipe } from '../componentes/equipe.tsx';
 
 type StatusTela =
   | { tipo: 'carregando' }
@@ -273,6 +274,7 @@ export function Configuracoes() {
         </div>
       </div>
 
+      {sessao.usuario.papel === 'admin' && <SecaoEquipe />}
       <SecaoDistribuicao />
       <SecaoCampanhas />
       <SecaoMeta />

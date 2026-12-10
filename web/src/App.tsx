@@ -13,6 +13,7 @@ import { ModalNotificacoes, useVigiaNovidades } from './componentes/notificacoes
 import { ContatoDetalhe, Contatos } from './telas/Contatos.tsx';
 import { Login } from './telas/Login.tsx';
 import { Configuracoes } from './telas/Configuracoes.tsx';
+import { Clientes } from './telas/Clientes.tsx';
 
 type Estado =
   | { tipo: 'carregando' }
@@ -99,6 +100,11 @@ function Casca() {
   else if (contato) { titulo = 'Contato'; tela = <ContatoDetalhe key={contato[1]} id={contato[1]!} />; }
   else if (caminho.startsWith('/contatos')) { titulo = 'Contatos'; tela = <Contatos />; }
   else if (caminho.startsWith('/configuracoes')) { titulo = 'Configurações'; tela = <Configuracoes />; }
+  else if (caminho.startsWith('/clientes') && sessao.operador) { titulo = 'Clientes da agência'; tela = <Clientes />; }
+
+  async function voltarAoPainel() {
+    try { await api.post('/api/plataforma/voltar'); } finally { location.href = '/clientes'; }
+  }
 
   const link = (para: string, icone: ReactNode, rotulo: ReactNode, extra?: ReactNode) => (
     <a href={para} aria-current={caminho.startsWith(para) ? 'page' : undefined}
@@ -134,6 +140,7 @@ function Casca() {
           {link('/contatos', <IconeContatos />, 'Contatos')}
           {sessao.permissoes.gerenciarConfig && link('/resultados', <IconeResultados />, 'Resultados')}
           {sessao.permissoes.gerenciarConfig && link('/configuracoes', <IconeConfig />, <>Config<span className="nav-resto">urações</span></>)}
+          {sessao.operador && link('/clientes', <IconeClientes />, 'Clientes')}
         </nav>
         <div className="lateral-rodape">
           <span className="empresa">{sessao.empresa.nome}</span>
@@ -159,6 +166,17 @@ function Casca() {
             <button className="btn btn-primario" onClick={() => setModal('lead')}>Novo lead</button>
           </div>
         </header>
+        {sessao.suporte && (
+          <div className="faixa-suporte" role="status">
+            <span><strong>Você está no CRM de {sessao.empresa.nome}</strong> como suporte da agência. O cliente vê que você está acessando.</span>
+            <button className="btn btn-pequeno" onClick={() => void voltarAoPainel()}>Voltar ao painel da agência</button>
+          </div>
+        )}
+        {!sessao.suporte && sessao.acessoAgencia && (
+          <div className="faixa-suporte" role="status">
+            <span><strong>A agência está acessando o seu CRM agora</strong> para dar suporte ({sessao.acessoAgencia.nome}).</span>
+          </div>
+        )}
         {sessao.empresa.modoDemo && (
           <div className="faixa-demo">
             <strong>Ambiente de demonstração.</strong> Dados fictícios. Nenhuma mensagem é enviada ou recebida pelo WhatsApp.
@@ -199,6 +217,9 @@ const IconeResultados = () => (
 );
 const IconeContatos = () => (
   <Traco><path d="M17 19v-1.2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4V19" /><circle cx="10" cy="7" r="3.4" /><path d="M17.5 13.2a3.6 3.6 0 0 1 3.5 3.6V19" /></Traco>
+);
+const IconeClientes = () => (
+  <Traco><rect x="3" y="7" width="18" height="13" rx="2" /><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /><path d="M3 13h18" /></Traco>
 );
 const IconeConfig = () => (
   <Traco><circle cx="12" cy="12" r="3.2" /><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.2 5.2l2.1 2.1M16.7 16.7l2.1 2.1M18.8 5.2l-2.1 2.1M7.3 16.7l-2.1 2.1" /></Traco>

@@ -704,3 +704,20 @@ textarea.entrada { resize: vertical; min-height: 72px; }
 .item-regra-meta { display: flex !important; gap: 10px; align-items: center; }
 .item-regra-meta .regra-texto { flex: 1; min-width: 0; display: grid; gap: 2px; }
 .item-regra-meta .regra-texto .mudo { font-size: 12.5px; }
+
+/* ── Painel da agência e equipe ── */
+.faixa-suporte {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 8px 22px; font-size: 13px; color: #7a4a00;
+  background: #fff4dc; border-bottom: 1px solid #f1d08a;
+}
+.item-membro { display: flex; align-items: center; gap: 8px; }
+.item-membro .regra-texto { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.subtitulo-secao { font-size: 14px; margin: 18px 0 6px; }
+.tela-clientes { padding: 20px 22px; display: flex; flex-direction: column; gap: 14px; }
+.barra-clientes { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.barra-clientes .entrada { max-width: 280px; }
+.barra-clientes .btn-primario { margin-left: auto; }
+.tabela-clientes { width: 100%; }
+.tabela-clientes .acoes-cliente { text-align: right; white-space: nowrap; }
+.tabela-clientes .acoes-cliente .btn + .btn { margin-left: 6px; }
