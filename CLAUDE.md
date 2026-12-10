@@ -56,7 +56,7 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
   foram preservados, então restyle se faz lá, sem mexer nas telas. **A
   hachura que marca o que é simulado é trava de honestidade do produto:
   não remova.** Proposta aprovada pelo Patrick antes de aplicar.
-- **231 testes de integração contra Postgres real, 0 falhas; 103
+- **238 testes de integração contra Postgres real, 0 falhas; 103
   unitários; 12/12 no e2e.** Rode `npm run verificar` antes de
   considerar qualquer entrega terminada. Dois bugs que faziam a
   verificação mentir já foram corrigidos (09/12/2026): o `spawn` do
@@ -192,7 +192,21 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
    acompanhar/parar em Configurações. Variáveis com saudação no fuso da empresa.
    Migração 0014; rotas `/api/conversas/:id/{agendar,agendadas}`,
    `/api/agendadas/:id/cancelar`, `/api/campanhas{,/:id/cancelar}`.
-3. C-12 — registro de eventos de conversão (ainda não iniciado).
+3. ~~C-12~~ — **feito, com entrega ao Meta (09/12/2026, aguardando deploy e
+   teste real):** venda ganha grava `evento_conversao` por gatilho (dedupe
+   empresa+oportunidade+tipo+sequência; reabrir/ganhar de novo não duplica). Se a
+   empresa ligou "Avisar vendas ao Meta" (Configurações, admin), uma
+   `entrega_conversao` vai ao Meta pela Conversions API: `Purchase`,
+   `action_source: "chat"`, telefone/nome/id em SHA-256, `event_id` = id do
+   evento (reenvio não duplica). **Não** é o caminho `business_messaging` com
+   `ctwa_clid` (esse exige Cloud API oficial, DEC-12 camada 2). Token cifrado
+   (DEC-20), nunca volta à tela; worker `iniciarWorkerConversoes` só liga com a
+   chave mestra. Falha 4xx = definitiva com motivo; 5xx/rede = novas tentativas.
+   Ao ligar, manda as vendas dos últimos 7 dias (o Meta recusa mais antigas).
+   Versão da Graph API em `META_PADRAO` (v25.0). Testado só com Meta falso
+   (mock); confirmar com "Enviar teste" no Gerenciador de Eventos. Ajuste de
+   valor depois de enviado (RN-EVT-06) ainda não existe. Migração 0015, rotas
+   `/api/integracoes/meta{,/excluir,/teste,/entregas/:id/reenviar}`.
 4. CI rodando a suíte de integração a cada commit.
 5. Mídia pela Uazapi e pela Evolution Go (hoje só pela Evolution API).
 6. ~~Iniciar conversa "do zero"~~ — feito (ver acima), falta teste real.
@@ -275,14 +289,14 @@ npm run demo             # roda local, Postgres embutido, dados de demo
 npm run demo:reset       # idem, zerando os dados
 npm run typecheck        # tsc --noEmit (backend + frontend)
 npm run test:unit        # testes unitários
-npm run test:integracao  # 231 testes contra Postgres real — rode sempre
+npm run test:integracao  # 238 testes contra Postgres real — rode sempre
 npm run test:e2e         # roteiro no Chromium
 npm run verificar        # typecheck + test + e2e — rode antes de entregar
 ```
 
 ### Antes de qualquer entrega
 1. `npm run typecheck` limpo.
-2. `npm run test:integracao` verde (231 testes hoje — se você adicionar
+2. `npm run test:integracao` verde (238 testes hoje — se você adicionar
    funcionalidade, adicione teste; se o número cair, pare e investigue).
 3. Se mudou frontend: `npx vite build web --emptyOutDir` sem erro.
 4. Revisar `git diff` antes de commitar — nenhum `.env`, nenhum token.

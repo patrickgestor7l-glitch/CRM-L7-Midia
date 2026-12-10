@@ -49,6 +49,9 @@ import { resultados } from './servicos/resultados.ts';
 import {
   agendarMensagem, cancelarAgendada, cancelarCampanha, criarCampanha, listarAgendadas, listarCampanhas, MAX_DESTINATARIOS,
 } from './servicos/programados.ts';
+import {
+  enviarTesteMeta, excluirIntegracaoMeta, META_PADRAO, obterIntegracaoMeta, reenviarEntrega, salvarIntegracaoMeta, type ConfigMeta,
+} from './servicos/conversoes-meta.ts';
 import { definirRecebeLeads, ligarDistribuicao, obterDistribuicao } from './servicos/distribuicao.ts';
 
 /** Nome de arquivo seguro para o cabeçalho de download. */
@@ -95,6 +98,8 @@ export interface OpcoesRotas {
   evolutionApi?: ConfigEvolutionApi;
   /** Provedor das NOVAS conexões quando os dois estão configurados. */
   provedorPadrao?: Provedor;
+  /** Endereço da Graph API do Meta (trocável nos testes). */
+  meta?: ConfigMeta;
   /** Só para testes: substitui o download da foto de perfil (servidores do WhatsApp). */
   buscarFoto?: (url: string) => Promise<Buffer | null>;
 }
@@ -516,6 +521,50 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
     const ctx = ctxDe(c);
     exigirAdmin(await obterPapel(ctx), 'cancelar envio em massa');
     await comTenant(ctx, (db) => cancelarCampanha(db, id(c)));
+    return { status: 204 };
+  });
+
+  // ───────────────────────── Avisar vendas ao Meta (Conversions API) ─────────────────────────
+
+  r.get('/api/integracoes/meta', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'ver a integração com o Meta');
+    return { corpo: await comTenant(ctx, (db) => obterIntegracaoMeta(db, Boolean(o.chaveMestra))) };
+  });
+
+  r.post('/api/integracoes/meta', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'configurar a integração com o Meta');
+    if (!o.chaveMestra) throw new ErroHttp(500, 'configuracao_ausente', 'MASTER_KEY_BASE64 não configurada no servidor.');
+    const d = z.object({
+      datasetId: z.string().trim().regex(/^[0-9]{5,25}$/, 'O ID do conjunto de dados tem só números.'),
+      token: z.string().trim().min(20, 'Token muito curto.').max(1000).nullable().optional(),
+      ativa: z.boolean(),
+    }).strict().parse(c.corpo);
+    await comTenant(ctx, (db) => salvarIntegracaoMeta(db, { datasetId: d.datasetId, token: d.token ?? null, ativa: d.ativa }, ctx.usuarioId!, o.chaveMestra!));
+    return { corpo: await comTenant(ctx, (db) => obterIntegracaoMeta(db, true)) };
+  });
+
+  r.post('/api/integracoes/meta/excluir', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'remover a integração com o Meta');
+    await comTenant(ctx, excluirIntegracaoMeta);
+    return { status: 204 };
+  });
+
+  r.post('/api/integracoes/meta/teste', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'testar a integração com o Meta');
+    if (!o.chaveMestra) throw new ErroHttp(500, 'configuracao_ausente', 'MASTER_KEY_BASE64 não configurada no servidor.');
+    const d = z.object({ codigoTeste: z.string().trim().regex(/^[A-Za-z0-9]{3,40}$/, 'Código de teste inválido.') }).strict().parse(c.corpo);
+    await comTenant(ctx, (db) => enviarTesteMeta(db, d.codigoTeste, o.chaveMestra!, o.meta ?? META_PADRAO));
+    return { status: 204 };
+  });
+
+  r.post('/api/integracoes/meta/entregas/:id/reenviar', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'reenviar venda ao Meta');
+    await comTenant(ctx, (db) => reenviarEntrega(db, id(c)));
     return { status: 204 };
   });
 

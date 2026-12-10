@@ -1,0 +1,159 @@
+/**
+ * Configurações → Avisar vendas ao Meta (Conversions API).
+ * O token é só de ida: a tela manda, o servidor guarda cifrado e nunca devolve.
+ */
+import { useEffect, useState, type FormEvent } from 'react';
+import type { IntegracaoMetaDTO } from '../../../server/compartilhado/tipos.ts';
+import { api, ErroApi } from '../lib/api.ts';
+import { useCarga } from '../lib/dados.ts';
+import { dataHora, dinheiro } from '../lib/formato.ts';
+import { Campo, useAviso } from './base.tsx';
+
+const ESTADO: Record<IntegracaoMetaDTO['recentes'][number]['estado'], string> = {
+  pendente: 'Na fila', processando: 'Enviando', enviado: 'Enviada', falha: 'Falhou', ignorado: 'Não enviada',
+};
+
+export function SecaoMeta() {
+  const avisar = useAviso();
+  const carga = useCarga(() => api.get<IntegracaoMetaDTO>('/api/integracoes/meta'), [], 20000);
+  const d = carga.dados;
+  const [datasetId, setDatasetId] = useState('');
+  const [token, setToken] = useState('');
+  const [ativa, setAtiva] = useState(true);
+  const [codigoTeste, setCodigoTeste] = useState('');
+  const [ocupado, setOcupado] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (d) { setDatasetId(d.datasetId ?? ''); setAtiva(d.configurada ? d.ativa : true); }
+  }, [d?.datasetId, d?.ativa, d?.configurada]);
+
+  async function salvar(e: FormEvent) {
+    e.preventDefault();
+    setOcupado(true);
+    setErro(null);
+    try {
+      const novo = await api.post<IntegracaoMetaDTO>('/api/integracoes/meta', { datasetId, token: token.trim() || null, ativa });
+      carga.definir(() => novo);
+      setToken('');
+      avisar(ativa ? 'Integração com o Meta salva e ligada' : 'Integração com o Meta salva (desligada)');
+    } catch (err) {
+      setErro(err instanceof ErroApi ? err.message : 'Não foi possível salvar.');
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  async function testar() {
+    setOcupado(true);
+    setErro(null);
+    try {
+      await api.post('/api/integracoes/meta/teste', { codigoTeste: codigoTeste.trim() });
+      avisar('Evento de teste enviado. Confira em "Eventos de teste" no Gerenciador de Eventos do Meta.');
+    } catch (err) {
+      setErro(err instanceof ErroApi ? err.message : 'Não foi possível enviar o teste.');
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  async function remover() {
+    if (!window.confirm('Remover a integração com o Meta? O token salvo é apagado e as vendas param de ser enviadas.')) return;
+    try {
+      await api.post('/api/integracoes/meta/excluir', {});
+      setDatasetId('');
+      await carga.recarregar({ silencioso: true });
+      avisar('Integração removida');
+    } catch (err) {
+      avisar(err instanceof ErroApi ? err.message : 'Não foi possível remover.', { erro: true });
+    }
+  }
+
+  async function reenviar(id: string) {
+    try {
+      await api.post(`/api/integracoes/meta/entregas/${id}/reenviar`, {});
+      await carga.recarregar({ silencioso: true });
+      avisar('Venda colocada na fila de novo');
+    } catch (err) {
+      avisar(err instanceof ErroApi ? err.message : 'Não foi possível reenviar.', { erro: true });
+    }
+  }
+
+  return (
+    <div className="cartao-secao" style={{ marginTop: 20 }}>
+      <header><h2>Avisar vendas ao Meta</h2></header>
+      <div className="corpo">
+        <p className="mudo" style={{ margin: 0 }}>
+          Quando uma oportunidade é marcada como <strong>ganha</strong>, o CRM avisa o Meta (Facebook/Instagram) com o valor da venda e o telefone
+          do cliente <strong>embaralhado</strong> (o Meta recebe só um código, nunca o número). Assim os anúncios aprendem quem realmente compra.
+          O Meta liga a venda ao anúncio quando reconhece a pessoa — nem toda venda será ligada.
+        </p>
+        {!d ? <p className="mudo">Carregando…</p> : !d.chaveDisponivel ? (
+          <div className="alerta alerta-aviso">O servidor ainda não tem a chave de segurança configurada (MASTER_KEY_BASE64). Sem ela não dá para guardar o token.</div>
+        ) : (
+          <>
+            <form onSubmit={salvar} className="form-meta">
+              <Campo id="meta-dataset" rotulo="ID do conjunto de dados (Pixel)" dica="Gerenciador de Eventos → seu conjunto de dados → Configurações. Só números.">
+                <input id="meta-dataset" className="entrada" inputMode="numeric" required value={datasetId}
+                  onChange={(e) => setDatasetId(e.target.value.replace(/\D/g, ''))} placeholder="123456789012345" />
+              </Campo>
+              <Campo id="meta-token" rotulo={d.configurada ? 'Token de acesso (deixe em branco para manter o atual)' : 'Token de acesso'}
+                dica="Gerenciador de Eventos → Configurações → API de Conversões → Gerar token de acesso.">
+                <input id="meta-token" className="entrada" type="password" autoComplete="off" value={token}
+                  onChange={(e) => setToken(e.target.value)} placeholder={d.configurada ? '•••••••• (salvo com criptografia)' : 'Cole aqui o token'} required={!d.configurada} />
+              </Campo>
+              <label className="linha-interruptor">
+                <input type="checkbox" checked={ativa} onChange={(e) => setAtiva(e.target.checked)} />
+                <span><strong>Enviar as vendas ganhas ao Meta</strong></span>
+              </label>
+              {erro && <div className="alerta alerta-erro" role="alert">{erro}</div>}
+              <div className="linha-botoes">
+                <button type="submit" className="btn btn-primario" disabled={ocupado || !datasetId}>Salvar</button>
+                {d.configurada && <button type="button" className="btn btn-fantasma texto-perigo" onClick={() => void remover()}>Remover integração</button>}
+              </div>
+            </form>
+
+            {d.configurada && (
+              <>
+                <div className="teste-meta">
+                  <Campo id="meta-teste" rotulo="Testar a ligação" dica='No Gerenciador de Eventos, abra "Eventos de teste", copie o código (ex.: TEST12345) e cole aqui.'>
+                    <div className="linha-botoes">
+                      <input id="meta-teste" className="entrada" value={codigoTeste} onChange={(e) => setCodigoTeste(e.target.value)} placeholder="TEST12345" />
+                      <button type="button" className="btn" disabled={ocupado || !codigoTeste.trim()} onClick={() => void testar()}>Enviar teste</button>
+                    </div>
+                  </Campo>
+                </div>
+                <p className="mudo resumo-meta">
+                  Últimos 30 dias: <strong>{d.resumo.enviados}</strong> enviada(s)
+                  {d.resumo.pendentes > 0 && <> · {d.resumo.pendentes} na fila</>}
+                  {d.resumo.falhas > 0 && <> · <span className="texto-perigo">{d.resumo.falhas} com falha</span></>}
+                  {d.resumo.ignorados > 0 && <> · {d.resumo.ignorados} não enviada(s)</>}
+                </p>
+                {d.recentes.length > 0 && (
+                  <table className="tabela tabela-compacta">
+                    <thead><tr><th>Venda</th><th>Valor</th><th>Situação</th><th /></tr></thead>
+                    <tbody>
+                      {d.recentes.map((r) => (
+                        <tr key={r.id}>
+                          <td>{r.contato}<div className="mudo" style={{ fontSize: 12 }}>{dataHora(r.ocorridoEm)}</div></td>
+                          <td className="num">{dinheiro(r.valorCents)}</td>
+                          <td>
+                            <span className={r.estado === 'falha' ? 'texto-perigo' : undefined}>{ESTADO[r.estado]}</span>
+                            {r.erro && <div className="mudo" style={{ fontSize: 12 }}>{r.erro}</div>}
+                          </td>
+                          <td>{(r.estado === 'falha' || r.estado === 'ignorado') && (
+                            <button className="btn btn-pequeno" onClick={() => void reenviar(r.id)}>Tentar de novo</button>
+                          )}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

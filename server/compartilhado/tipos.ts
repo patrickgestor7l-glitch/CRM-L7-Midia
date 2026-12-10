@@ -374,3 +374,26 @@ export interface CampanhaDTO {
   proximoEm: string | null;
   terminaEm: string | null;
 }
+
+// ─────────────────────────── Avisar vendas ao Meta ───────────────────────────
+
+export interface IntegracaoMetaDTO {
+  configurada: boolean;
+  datasetId: string | null;
+  ativa: boolean;
+  atualizadoEm: string | null;
+  /** O servidor tem a chave mestra para guardar o token cifrado? */
+  chaveDisponivel: boolean;
+  /** Últimos 30 dias. */
+  resumo: { enviados: number; pendentes: number; falhas: number; ignorados: number };
+  recentes: {
+    id: string;
+    contato: string;
+    valorCents: number | null;
+    moeda: string;
+    ocorridoEm: string;
+    estado: 'pendente' | 'processando' | 'enviado' | 'falha' | 'ignorado';
+    erro: string | null;
+    enviadoEm: string | null;
+  }[];
+}

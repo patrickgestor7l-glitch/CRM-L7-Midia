@@ -693,3 +693,11 @@ textarea.entrada { resize: vertical; min-height: 72px; }
 .campanha-topo button { margin-left: auto; }
 .item-campanha .barra-linha { height: 6px; margin: 0; }
 .campanha-numeros { font-size: 12.5px; }
+
+/* ───────── Avisar vendas ao Meta ───────── */
+.form-meta { display: grid; gap: 4px; margin-top: 12px; max-width: 560px; }
+.linha-botoes { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.linha-botoes .entrada { flex: 1; min-width: 140px; }
+.teste-meta { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--linha); max-width: 560px; }
+.resumo-meta { margin: 6px 0 10px; }
+.tabela-compacta th, .tabela-compacta td { padding: 8px 10px; font-size: 13px; vertical-align: top; }
