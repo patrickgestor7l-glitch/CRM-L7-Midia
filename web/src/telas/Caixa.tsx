@@ -15,6 +15,8 @@ import {
 } from '../componentes/oportunidade.tsx';
 import { ModalNovaOportunidade } from '../componentes/modais.tsx';
 import { ProximaAcao } from '../componentes/atividades.tsx';
+import { useMenuRespostas } from '../componentes/respostas.tsx';
+import { aplicarVariaveis } from '../../../server/compartilhado/variaveis.ts';
 
 type Aba = 'nao_respondidas' | 'minhas' | 'todas';
 const ABAS: { id: Aba; nome: string }[] = [
@@ -362,11 +364,16 @@ function Thread({ conversaId, aoMudar, painelAberto, alternarPainel }: {
   conversaId: string; aoMudar: () => void; painelAberto: boolean; alternarPainel: () => void;
 }) {
   const avisar = useAviso();
-  const { sinalizarMudanca, versao } = useApoio();
+  const { sinalizarMudanca, versao, sessao } = useApoio();
   const carga = useCarga(() => api.get<ConversaDetalheDTO>(`/api/conversas/${conversaId}`), [conversaId, versao], 5000);
   const cv = carga.dados;
   const [modo, setModo] = useState<'simulada' | 'nota'>('simulada');
   const [texto, setTexto] = useState('');
+  const caixaTexto = useRef<HTMLTextAreaElement>(null);
+  const respostas = useMenuRespostas(texto, (r) => {
+    setTexto(aplicarVariaveis(r.texto, { nomeContato: cv?.contato.nome ?? null, atendente: sessao.usuario.nome, empresa: sessao.empresa.nome }));
+    requestAnimationFrame(() => caixaTexto.current?.focus());
+  });
   const [enviando, setEnviando] = useState(false);
   const fim = useRef<HTMLDivElement>(null);
   const seletorArquivo = useRef<HTMLInputElement>(null);
@@ -506,9 +513,20 @@ function Thread({ conversaId, aoMudar, painelAberto, alternarPainel }: {
               </>
             )}
             <label className="sr" htmlFor="compor">{modo === 'nota' ? 'Escrever nota interna' : 'Escrever mensagem'}</label>
-            <textarea id="compor" className="entrada" value={texto} onChange={(e) => setTexto(e.target.value)}
-              placeholder={modo === 'nota' ? 'Anotação para a equipe…' : cv.canalConectado ? 'Escreva a mensagem…' : 'Escreva a resposta…'}
-              onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void registrar(); }} />
+            <div className="caixa-com-menu">
+              {respostas.menu}
+              <textarea id="compor" ref={caixaTexto} className="entrada" value={texto} onChange={(e) => setTexto(e.target.value)}
+                placeholder={modo === 'nota' ? 'Anotação para a equipe…' : cv.canalConectado ? 'Escreva a mensagem… (/ para respostas rápidas)' : 'Escreva a resposta… (/ para respostas rápidas)'}
+                aria-expanded={respostas.aberto} aria-autocomplete="list"
+                onKeyDown={(e) => {
+                  if (respostas.teclar(e)) return;
+                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void registrar();
+                }} />
+            </div>
+            <button type="button" className="btn btn-icone" title="Respostas rápidas (/)" aria-label="Respostas rápidas"
+              onClick={() => { setTexto('/'); caixaTexto.current?.focus(); }}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z" /></svg>
+            </button>
             {cv.aceitaMidia && modo !== 'nota' && !texto.trim() ? (
               <button type="button" className="btn btn-primario btn-icone" title="Gravar áudio" aria-label="Gravar áudio"
                 disabled={enviando} onClick={() => void gravacao.iniciar()}>

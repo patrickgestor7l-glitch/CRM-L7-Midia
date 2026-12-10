@@ -17,6 +17,7 @@ import type { InstanciaDTO } from '../../../server/servicos/instancias.ts';
 import { api, ErroApi } from '../lib/api.ts';
 import { useApoio } from '../componentes/contexto.tsx';
 import { Carregando } from '../componentes/base.tsx';
+import { SecaoRespostasRapidas } from '../componentes/respostas.tsx';
 
 type StatusTela =
   | { tipo: 'carregando' }
@@ -267,6 +268,8 @@ export function Configuracoes() {
           )}
         </div>
       </div>
+
+      <SecaoRespostasRapidas />
     </div>
   );
 }

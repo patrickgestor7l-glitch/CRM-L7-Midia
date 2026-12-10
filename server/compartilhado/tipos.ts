@@ -266,3 +266,14 @@ export interface ResumoAgendaDTO {
   atrasadas: number;
   hoje: number;
 }
+
+// ───────────────────────── Respostas rápidas ─────────────────────────
+
+export interface RespostaRapidaDTO {
+  id: string;
+  /** Digitado depois da barra: "/preco". Minúsculas, números, - e _. */
+  atalho: string;
+  titulo: string;
+  texto: string;
+  atualizadoEm: string;
+}

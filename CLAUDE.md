@@ -56,7 +56,7 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
   foram preservados, então restyle se faz lá, sem mexer nas telas. **A
   hachura que marca o que é simulado é trava de honestidade do produto:
   não remova.** Proposta aprovada pelo Patrick antes de aplicar.
-- **190 testes de integração contra Postgres real, 0 falhas; 93
+- **196 testes de integração contra Postgres real, 0 falhas; 96
   unitários; 12/12 no e2e.** Rode `npm run verificar` antes de
   considerar qualquer entrega terminada. Dois bugs que faziam a
   verificação mentir já foram corrigidos (09/12/2026): o `spawn` do
@@ -131,6 +131,12 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
    agendamento (RN-ATIV-04); ao concluir, oferece agendar a próxima (RN-ATIV-01).
    Atendente cria só para si e só mexe nas próprias. Migração 0008, rotas
    `/api/atividades`, `/api/atividades/resumo`, `/api/atividades/:id{,/excluir}`.
+   **Respostas rápidas (I-09, 09/12/2026, aguardando deploy):** mensagens
+   prontas da empresa, inseridas digitando `/atalho` na caixa (ou pelo botão ⚡),
+   com variáveis `{{nome}}`, `{{primeiro_nome}}`, `{{atendente}}`, `{{empresa}}`,
+   `{{saudacao}}` trocadas na tela (`server/compartilhado/variaveis.ts`).
+   Cadastro em Configurações, só admin/supervisor. Só texto (sem arquivo).
+   Migração 0009, rotas `/api/respostas-rapidas{,/:id,/:id/excluir}`.
 3. C-12 — registro de eventos de conversão (ainda não iniciado).
 4. CI rodando a suíte de integração a cada commit.
 5. Mídia pela Uazapi e pela Evolution Go (hoje só pela Evolution API).
@@ -215,14 +221,14 @@ npm run demo             # roda local, Postgres embutido, dados de demo
 npm run demo:reset       # idem, zerando os dados
 npm run typecheck        # tsc --noEmit (backend + frontend)
 npm run test:unit        # testes unitários
-npm run test:integracao  # 190 testes contra Postgres real — rode sempre
+npm run test:integracao  # 196 testes contra Postgres real — rode sempre
 npm run test:e2e         # roteiro no Chromium
 npm run verificar        # typecheck + test + e2e — rode antes de entregar
 ```
 
 ### Antes de qualquer entrega
 1. `npm run typecheck` limpo.
-2. `npm run test:integracao` verde (190 testes hoje — se você adicionar
+2. `npm run test:integracao` verde (196 testes hoje — se você adicionar
    funcionalidade, adicione teste; se o número cair, pare e investigue).
 3. Se mudou frontend: `npx vite build web --emptyOutDir` sem erro.
 4. Revisar `git diff` antes de commitar — nenhum `.env`, nenhum token.

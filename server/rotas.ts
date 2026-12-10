@@ -10,6 +10,7 @@ import { comTenant, type ContextoTenant } from './db/conexao.ts';
 import { ErroHttp, Roteador, type Ctx } from './http/roteador.ts';
 import { autenticar, cookieExpirado, cookieSessao, encerrarSessao } from './auth/sessao.ts';
 import { RateLimiter } from './integracao/uazapi/webhook-auth.ts';
+import { atualizarResposta, criarResposta, excluirResposta, listarRespostas } from './servicos/respostas-rapidas.ts';
 import {
   atualizarAtividade, criarAtividade, excluirAtividade, listarAtividades, resumoAgenda, responsavelDaAtividade,
   type PeriodoAgenda,
@@ -486,6 +487,40 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
     const ctx = ctxDe(c);
     await exigirDonoDaAtividade(ctx, id(c));
     await comTenant(ctx, (db) => excluirAtividade(db, id(c)));
+    return { status: 204 };
+  });
+
+  // ───────────────────────── Respostas rápidas ─────────────────────────
+  // Todos usam; só admin/supervisor criam, editam e apagam.
+
+  r.get('/api/respostas-rapidas', async (c) => ({ corpo: await comTenant(ctxDe(c), (db) => listarRespostas(db)) }));
+
+  const camposResposta = {
+    atalho: z.string().trim().min(1, 'Informe o atalho.').max(60),
+    titulo: z.string().trim().min(1, 'Informe o título.').max(80),
+    texto: z.string().trim().min(1, 'Escreva a mensagem.').max(4000),
+  };
+
+  r.post('/api/respostas-rapidas', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'gerenciar respostas rápidas');
+    const d = z.object(camposResposta).strict().parse(c.corpo);
+    return { status: 201, corpo: await comTenant(ctx, (db) => criarResposta(db, d)) };
+  });
+
+  r.patch('/api/respostas-rapidas/:id', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'gerenciar respostas rápidas');
+    const d = z.object({
+      atalho: camposResposta.atalho.optional(), titulo: camposResposta.titulo.optional(), texto: camposResposta.texto.optional(),
+    }).strict().parse(c.corpo);
+    return { corpo: await comTenant(ctx, (db) => atualizarResposta(db, id(c), d)) };
+  });
+
+  r.post('/api/respostas-rapidas/:id/excluir', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'gerenciar respostas rápidas');
+    await comTenant(ctx, (db) => excluirResposta(db, id(c)));
     return { status: 204 };
   });
 
