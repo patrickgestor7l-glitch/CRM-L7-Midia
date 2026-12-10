@@ -46,6 +46,7 @@ import {
 } from './servicos/midia.ts';
 import type { AnexoEnvio } from './servicos/conversas.ts';
 import { resultados } from './servicos/resultados.ts';
+import { definirRecebeLeads, ligarDistribuicao, obterDistribuicao } from './servicos/distribuicao.ts';
 
 /** Nome de arquivo seguro para o cabeçalho de download. */
 function disposicao(tipo: 'inline' | 'attachment', nome: string | null): string {
@@ -443,6 +444,27 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
         periodo,
       })),
     };
+  });
+
+  // Distribuição automática de leads: só administração/supervisão configura.
+  r.get('/api/distribuicao', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'configurar a distribuição de leads');
+    return { corpo: await comTenant(ctx, obterDistribuicao) };
+  });
+
+  r.patch('/api/distribuicao', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'configurar a distribuição de leads');
+    const d = z.object({ ativa: z.boolean() }).strict().parse(c.corpo);
+    return { corpo: await comTenant(ctx, (db) => ligarDistribuicao(db, d.ativa)) };
+  });
+
+  r.patch('/api/distribuicao/usuarios/:id', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'configurar a distribuição de leads');
+    const d = z.object({ recebeLeads: z.boolean() }).strict().parse(c.corpo);
+    return { corpo: await comTenant(ctx, (db) => definirRecebeLeads(db, id(c), d.recebeLeads)) };
   });
 
   // Painel de resultados: tem valores financeiros, então só administração/supervisão (F-05).

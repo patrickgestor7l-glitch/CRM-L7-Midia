@@ -336,3 +336,12 @@ export interface ResultadosDTO {
   funilAtual: { nome: string | null; etapas: { etapa: string; quantidade: number; valorCents: number }[] };
   porDia: { dia: string; leads: number; vendas: number }[];
 }
+
+// ─────────────────────────── Distribuição de leads ───────────────────────────
+
+export interface DistribuicaoDTO {
+  ativa: boolean;
+  /** Quem recebe o próximo lead novo (null = ninguém marcado). */
+  proximo: { id: string; nome: string } | null;
+  usuarios: { id: string; nome: string; papel: Papel; recebeLeads: boolean }[];
+}

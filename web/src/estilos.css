@@ -667,3 +667,12 @@ textarea.entrada { resize: vertical; min-height: 72px; }
 .nota-rodape { margin: 10px 0 0; font-size: 12px; color: var(--tinta-3); }
 @media (max-width: 1250px) { .indicadores { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 640px) { .indicadores { grid-template-columns: repeat(2, minmax(0, 1fr)); } .grade-resultados { grid-template-columns: 1fr; } .linha-etapa { grid-template-columns: 90px 1fr 28px; } .linha-etapa .mudo { display: none; } }
+
+/* ───────── Distribuição de leads ───────── */
+.linha-interruptor { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+.linha-interruptor input, .item-recebe input { width: 17px; height: 17px; margin-top: 2px; flex: none; }
+.linha-interruptor span { display: grid; gap: 2px; }
+.lista-recebem { border: 1px solid var(--linha); border-radius: var(--r-sm); padding: 8px 12px 10px; margin: 0; display: grid; gap: 4px; }
+.lista-recebem legend { padding: 0 4px; }
+.item-recebe { display: flex; gap: 10px; align-items: center; padding: 4px 0; cursor: pointer; }
+.selo-proximo { background: var(--azul-claro); color: var(--azul-forte); }

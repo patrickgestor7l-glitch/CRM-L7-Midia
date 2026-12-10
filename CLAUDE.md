@@ -56,7 +56,7 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
   foram preservados, então restyle se faz lá, sem mexer nas telas. **A
   hachura que marca o que é simulado é trava de honestidade do produto:
   não remova.** Proposta aprovada pelo Patrick antes de aplicar.
-- **215 testes de integração contra Postgres real, 0 falhas; 102
+- **220 testes de integração contra Postgres real, 0 falhas; 102
   unitários; 12/12 no e2e.** Rode `npm run verificar` antes de
   considerar qualquer entrega terminada. Dois bugs que faziam a
   verificação mentir já foram corrigidos (09/12/2026): o `spawn` do
@@ -165,6 +165,13 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
    vendas, conversão, ticket, 1ª resposta (mediana), por origem, por
    responsável, funil agora, motivos de perda. Migração 0011, rota
    `GET /api/resultados?de&ate&funil`.
+   **Distribuição automática de leads (09/12/2026, aguardando deploy):** rodízio
+   entre **todos** os marcados para receber (decisão do Patrick: com o CRM
+   aberto ou não). `usuario.recebe_leads` (padrão: atendentes sim, admin/
+   supervisão não), tabela `distribuicao_leads` (ligada/desligada + último que
+   recebeu; desligada por padrão). Só lead novo do WhatsApp sem responsável;
+   contato que já tem atendente continua com ele. Configura em Configurações
+   (admin/supervisor). Migração 0012, rotas `/api/distribuicao{,/usuarios/:id}`.
 3. C-12 — registro de eventos de conversão (ainda não iniciado).
 4. CI rodando a suíte de integração a cada commit.
 5. Mídia pela Uazapi e pela Evolution Go (hoje só pela Evolution API).
@@ -249,14 +256,14 @@ npm run demo             # roda local, Postgres embutido, dados de demo
 npm run demo:reset       # idem, zerando os dados
 npm run typecheck        # tsc --noEmit (backend + frontend)
 npm run test:unit        # testes unitários
-npm run test:integracao  # 215 testes contra Postgres real — rode sempre
+npm run test:integracao  # 220 testes contra Postgres real — rode sempre
 npm run test:e2e         # roteiro no Chromium
 npm run verificar        # typecheck + test + e2e — rode antes de entregar
 ```
 
 ### Antes de qualquer entrega
 1. `npm run typecheck` limpo.
-2. `npm run test:integracao` verde (215 testes hoje — se você adicionar
+2. `npm run test:integracao` verde (220 testes hoje — se você adicionar
    funcionalidade, adicione teste; se o número cair, pare e investigue).
 3. Se mudou frontend: `npx vite build web --emptyOutDir` sem erro.
 4. Revisar `git diff` antes de commitar — nenhum `.env`, nenhum token.

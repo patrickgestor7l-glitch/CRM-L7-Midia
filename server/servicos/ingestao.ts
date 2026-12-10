@@ -16,6 +16,7 @@ import type { EstadoMensagem, UazapiMessage } from '../integracao/uazapi/tipos.t
 import { log, mascararTelefone } from '../lib/logger.ts';
 import { normalizarE164 } from '../lib/phone.ts';
 import { pipelinePadrao } from './funil.ts';
+import { distribuirLead } from './distribuicao.ts';
 
 export type ResultadoIngestao =
   | {
@@ -144,6 +145,7 @@ export async function ingerirEvento(
     );
     oportunidadeId = nova.rows[0]!.id;
     oportunidadeCriada = true;
+    await distribuirLead(c, conversaId, oportunidadeId);
     // RN-MODEL-01: mensagens ainda sem oportunidade passam a pertencer a esta.
     await c.query(
       'UPDATE mensagem SET oportunidade_id = $1 WHERE conversa_id = $2 AND oportunidade_id IS NULL',

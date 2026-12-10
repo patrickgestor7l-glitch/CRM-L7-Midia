@@ -19,6 +19,7 @@ import { useApoio } from '../componentes/contexto.tsx';
 import { Carregando } from '../componentes/base.tsx';
 import { SecaoRespostasRapidas } from '../componentes/respostas.tsx';
 import { SecaoCampos, SecaoEtiquetas } from '../componentes/etiquetas.tsx';
+import { SecaoDistribuicao } from '../componentes/distribuicao.tsx';
 
 type StatusTela =
   | { tipo: 'carregando' }
@@ -270,6 +271,7 @@ export function Configuracoes() {
         </div>
       </div>
 
+      <SecaoDistribuicao />
       <SecaoRespostasRapidas />
       <SecaoEtiquetas />
       <SecaoCampos />
