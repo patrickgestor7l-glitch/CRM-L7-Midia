@@ -36,20 +36,18 @@ before(async () => {
     const p = u.pathname.replace('/v25.0/', '');
     const q = u.searchParams;
     if (p === 'act_123456789') return enviar({ id: 'act_123456789', name: 'Conta Aurora', currency: 'BRL' });
-    if (p === '' && q.get('ids') === 'ad2,ad1') {
-      return enviar({ ad1: { effective_status: 'ACTIVE', creative: { id: 'cr1' } }, ad2: { effective_status: 'ACTIVE', creative: { id: 'cr2' } } });
-    }
-    if (p === '' && q.get('ids') === 'cr2,cr1') {
+    // Como o Meta real hoje: "ids=" foi descontinuado.
+    if (q.has('ids')) return enviar({ error: { code: 100, message: 'The ids query parameter is deprecated in v26.0+.' } }, 400);
+    if (p === 'ad1') return enviar({ effective_status: 'ACTIVE', creative: { id: 'cr1' } });
+    if (p === 'ad2') return enviar({ effective_status: 'ACTIVE', creative: { id: 'cr2' } });
+    if (p === 'cr1' || p === 'cr2') {
       // Como o Meta real pode fazer: recusa um campo do pedido completo.
       if (q.get('fields')?.includes('asset_feed_spec') && recusarCamposCompletos) return enviar({ error: { code: 100, message: 'Tried accessing nonexisting field' } }, 400);
-      return enviar({
-        cr1: { object_type: 'PHOTO', image_url: 'https://scontent.xx.fbcdn.net/foto.jpg', title: 'Botox', body: 'Agende já' },
-        cr2: { object_type: 'VIDEO', video_id: 'v9', thumbnail_url: 'https://evil.example.com/x.jpg', instagram_permalink_url: 'https://www.instagram.com/p/abc/' },
-      });
+      return enviar(p === 'cr1'
+        ? { object_type: 'PHOTO', image_url: 'https://scontent.xx.fbcdn.net/foto.jpg', title: 'Botox', body: 'Agende já' }
+        : { object_type: 'VIDEO', video_id: 'v9', thumbnail_url: 'https://evil.example.com/x.jpg', instagram_permalink_url: 'https://www.instagram.com/p/abc/' });
     }
-    if (p === '' && q.get('ids') === 'v9') {
-      return enviar({ v9: { source: 'https://video.xx.fbcdn.net/v.mp4', picture: 'https://scontent.xx.fbcdn.net/capa.jpg' } });
-    }
+    if (p === 'v9') return enviar({ source: 'https://video.xx.fbcdn.net/v.mp4', picture: 'https://scontent.xx.fbcdn.net/capa.jpg' });
     if (q.get('level') === 'ad') {
       return enviar({ data: [
         { ad_id: 'ad1', ad_name: 'Foto antes/depois', campaign_name: 'Botox WhatsApp', spend: '60.00', impressions: '6000', inline_link_clicks: '50', actions: acoes(4) },

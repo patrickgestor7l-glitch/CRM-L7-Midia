@@ -233,19 +233,25 @@ async function buscarCriativos(cfg: ConfigMeta, conta: string, intervalo: string
     log.warn('anuncios: falha ao buscar criativos', { passo, erro: e instanceof Error ? e.message.slice(0, 200) : 'desconhecido' });
     return {} as Record<string, unknown>;
   };
-  const det = await graphBruto(cfg, '', { ids: topo.map((a) => a.id).join(','), fields: 'effective_status,creative{id}' }, token).catch(falhou('anuncio'));
+  // O Meta não aceita mais "ids=" (vários objetos numa chamada): um pedido por
+  // objeto, em paralelo (no máximo 8 anúncios, 8 criativos e 8 vídeos).
+  const porId = async (ids: string[], params: Record<string, string>, passo: string, plano?: Record<string, string>) => {
+    const pares = await Promise.all(ids.map(async (id) => {
+      const obj = await graphBruto(cfg, id, params, token).catch(async (e: unknown) => {
+        falhou(passo)(e);
+        return plano ? graphBruto(cfg, id, plano, token).catch(falhou(`${passo}-minimo`)) : {};
+      });
+      return [id, obj] as const;
+    }));
+    return Object.fromEntries(pares) as Record<string, unknown>;
+  };
+  const det = await porId(topo.map((a) => a.id), { fields: 'effective_status,creative{id}' }, 'anuncio');
   const idCriativo = (adId: string) => String(((det[adId] as Record<string, unknown> | undefined)?.['creative'] as Record<string, unknown> | undefined)?.['id'] ?? '') || null;
   const idsCriativos = [...new Set(topo.map((a) => idCriativo(a.id)).filter((v): v is string => Boolean(v)))];
-  let cri: Record<string, unknown> = {};
-  if (idsCriativos.length) {
-    const base = { ids: idsCriativos.join(','), thumbnail_width: '720', thumbnail_height: '720' };
-    cri = await graphBruto(cfg, '', {
-      ...base, fields: 'object_type,thumbnail_url,image_url,video_id,title,body,instagram_permalink_url,effective_object_story_id,object_story_spec,asset_feed_spec',
-    }, token).catch(async (e: unknown) => {
-      falhou('criativo')(e);
-      return graphBruto(cfg, '', { ...base, fields: 'object_type,thumbnail_url,image_url,video_id' }, token).catch(falhou('criativo-minimo'));
-    });
-  }
+  const miniatura = { thumbnail_width: '720', thumbnail_height: '720' };
+  const cri = await porId(idsCriativos,
+    { ...miniatura, fields: 'object_type,thumbnail_url,image_url,video_id,title,body,instagram_permalink_url,effective_object_story_id,object_story_spec,asset_feed_spec' },
+    'criativo', { ...miniatura, fields: 'object_type,thumbnail_url,image_url,video_id' });
   type Criativo = Record<string, unknown> & {
     object_story_spec?: { video_data?: { video_id?: string; image_url?: string }; link_data?: { picture?: string; child_attachments?: { picture?: string }[] }; photo_data?: { url?: string } };
     asset_feed_spec?: { videos?: { video_id?: string; thumbnail_url?: string }[]; images?: { url?: string }[]; bodies?: { text?: string }[]; titles?: { text?: string }[] };
@@ -256,7 +262,7 @@ async function buscarCriativos(cfg: ConfigMeta, conta: string, intervalo: string
 
   const videos = [...new Set(topo.map((a) => videoDe(criativo(a.id))).filter((v): v is string => Boolean(v)))];
   const vd = videos.length
-    ? await graphBruto(cfg, '', { ids: videos.join(','), fields: 'source,picture,permalink_url' }, token).catch(falhou('video'))
+    ? await porId(videos, { fields: 'source,picture,permalink_url' }, 'video')
     : {};
 
   const lista = topo.map((a): CriativoAnuncioDTO => {
