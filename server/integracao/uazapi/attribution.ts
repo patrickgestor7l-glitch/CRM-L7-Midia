@@ -115,14 +115,17 @@ function primeiroValor(achados: AchadoAtribuicao[], nomes: readonly string[]): s
 }
 
 export function extrairAtribuicao(payload: unknown): ResultadoAtribuicao {
-  const chaves = new Set<string>([...CHAVES_CTWA, ...CHAVES_CONTEXTO_ANUNCIO]);
-  const achados = varrer(payload, chaves, '');
+  const chaves = new Set<string>([...CHAVES_CTWA, ...CHAVES_CONTEXTO_ANUNCIO, 'title']);
+  // `title` é genérico demais: só conta dentro do cartão do anúncio
+  // (contextInfo.externalAdReply), onde o WhatsApp põe o título do anúncio.
+  const achados = varrer(payload, chaves, '')
+    .filter((a) => a.chave !== 'title' || /(^|\.)externalAdReply\.title$/.test(a.caminho));
 
   const ctwaClid = primeiroValor(achados, CHAVES_CTWA);
   const sourceId = primeiroValor(achados, ['source_id', 'sourceId']);
   const sourceType = primeiroValor(achados, ['source_type', 'sourceType']);
   const sourceUrl = primeiroValor(achados, ['source_url', 'sourceUrl']);
-  const headline = primeiroValor(achados, ['headline']);
+  const headline = primeiroValor(achados, ['headline']) ?? primeiroValor(achados, ['title']);
 
   const ausentes: string[] = [];
   if (!ctwaClid) ausentes.push('ctwa_clid');

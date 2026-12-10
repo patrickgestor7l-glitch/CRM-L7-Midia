@@ -17,6 +17,7 @@ import { ModalNovaOportunidade } from '../componentes/modais.tsx';
 import { ProximaAcao } from '../componentes/atividades.tsx';
 import { useMenuRespostas } from '../componentes/respostas.tsx';
 import { CamposContato, EditorEtiquetas, ListaEtiquetas } from '../componentes/etiquetas.tsx';
+import { OrigemContato } from '../componentes/origem.tsx';
 import { aplicarVariaveis } from '../../../server/compartilhado/variaveis.ts';
 
 type Aba = 'nao_respondidas' | 'minhas' | 'todas';
@@ -638,6 +639,7 @@ function PainelLead({ cv, aoMudar }: { cv: ConversaDetalheDTO; aoMudar: () => vo
             onChange={(e) => setObs(e.target.value)}
             onBlur={() => obs !== (contato.observacoes ?? '') && void salvarContato({ observacoes: obs || null })} />
         </Campo>
+        <OrigemContato contato={contato} aoMudar={(c) => setContato(c)} />
         <div className="campo">
           <span className="rotulo">Etiquetas</span>
           <EditorEtiquetas contato={contato} aoMudar={(c) => { setContato(c); aoMudar(); }} />

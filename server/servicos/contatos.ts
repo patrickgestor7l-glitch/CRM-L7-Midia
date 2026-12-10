@@ -15,6 +15,7 @@ export interface DadosContato {
   email?: string | null;
   observacoes?: string | null;
   origem?: string | null;
+  fonte?: string | null;
 }
 
 /** Escapa curingas do ILIKE para que "%" digitado na busca seja literal. */
@@ -54,7 +55,7 @@ export async function listarContatos(
   }
   const filtro = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
   const r = await c.query(
-    `SELECT ct.*, ${ETIQUETAS_SQL('ct')} AS etiquetas,
+    `SELECT ct.*, origem_do_lead(ct.id) AS origem_lead, ${ETIQUETAS_SQL('ct')} AS etiquetas,
             (SELECT count(*)::int FROM oportunidade o WHERE o.contato_id = ct.id AND o.status_comercial = 'em_aberto') AS abertas,
             (SELECT cv.id FROM conversa cv WHERE cv.contato_id = ct.id ORDER BY cv.ultima_mensagem_em DESC NULLS LAST LIMIT 1) AS conversa_id
        FROM contato ct
@@ -96,11 +97,12 @@ export async function criarContato(c: Cliente, d: DadosContato & { telefone: str
     });
   }
   const r = await c.query(
-    `INSERT INTO contato (empresa_id, nome, telefone_e164, email, observacoes, origem)
-     VALUES (tenant_atual(), $1, $2, $3, $4, $5) RETURNING *`,
-    [d.nome?.trim() || null, telefone, d.email?.trim() || null, d.observacoes?.trim() || null, d.origem ?? 'cadastro_manual'],
+    `INSERT INTO contato (empresa_id, nome, telefone_e164, email, observacoes, origem, fonte)
+     VALUES (tenant_atual(), $1, $2, $3, $4, $5, $6) RETURNING id`,
+    [d.nome?.trim() || null, telefone, d.email?.trim() || null, d.observacoes?.trim() || null, d.origem ?? 'cadastro_manual',
+     d.fonte?.trim() || null],
   );
-  return paraContato(r.rows[0]!);
+  return contatoCompleto(c, (r.rows[0] as { id: string }).id);
 }
 
 export async function atualizarContato(c: Cliente, id: string, d: DadosContato): Promise<ContatoDTO> {
@@ -113,6 +115,7 @@ export async function atualizarContato(c: Cliente, id: string, d: DadosContato):
   if (d.nome !== undefined) set('nome', d.nome?.trim() || null);
   if (d.email !== undefined) set('email', d.email?.trim() || null);
   if (d.observacoes !== undefined) set('observacoes', d.observacoes?.trim() || null);
+  if (d.fonte !== undefined) set('fonte', d.fonte?.trim() || null);
   if (d.telefone !== undefined) {
     const tel = exigirTelefone(d.telefone);
     const dono = await c.query<{ id: string }>('SELECT id FROM contato WHERE telefone_e164 = $1 AND id <> $2', [tel, id]);
@@ -209,7 +212,7 @@ export async function exportarContatos(c: Cliente, f: { ids?: string[]; busca?: 
   const campos = (await c.query('SELECT id, nome, tipo FROM campo_personalizado ORDER BY ordem, lower(nome)')).rows as
     { id: string; nome: string; tipo: TipoCampo }[];
   const r = await c.query(
-    `SELECT ct.nome, ct.telefone_e164, ct.email, ct.observacoes, ct.origem, ct.criado_em,
+    `SELECT ct.nome, ct.telefone_e164, ct.email, ct.observacoes, origem_do_lead(ct.id) AS origem, ct.criado_em,
             (SELECT string_agg(e.nome, ', ' ORDER BY lower(e.nome)) FROM contato_etiqueta ce JOIN etiqueta e ON e.id = ce.etiqueta_id
               WHERE ce.contato_id = ct.id) AS etiquetas,
             ${CAMPOS_SQL('ct')} AS campos,

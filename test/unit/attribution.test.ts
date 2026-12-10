@@ -87,5 +87,18 @@ describe('extração de atribuição', () => {
     assert.equal(r.ctwaClid, null);
     assert.ok(r.identificadoresAusentes.includes('ctwa_clid'));
   });
-});
 
+  test('título do anúncio: vem de externalAdReply.title (formato HIPOTÉTICO, nunca visto em anúncio real)', () => {
+    const r = extrairAtribuicao({ message: { content: { contextInfo: { externalAdReply: {
+      title: 'Botox com 20% off', sourceId: '120210000000', sourceType: 'ad', sourceUrl: 'https://fb.me/x',
+    } } } } });
+    assert.equal(r.headline, 'Botox com 20% off');
+    assert.equal(r.sourceId, '120210000000');
+  });
+
+  test('"title" fora do cartão de anúncio é ignorado', () => {
+    const r = extrairAtribuicao({ message: { content: { title: 'Documento.pdf' } } });
+    assert.equal(r.headline, null);
+    assert.equal(r.achados.length, 0);
+  });
+});

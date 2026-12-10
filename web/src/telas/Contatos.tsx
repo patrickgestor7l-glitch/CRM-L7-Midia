@@ -9,6 +9,7 @@ import { useApoio } from '../componentes/contexto.tsx';
 import { ModalNovaOportunidade, ModalNovoContato } from '../componentes/modais.tsx';
 import { ProximaAcao } from '../componentes/atividades.tsx';
 import { CamposContato, EditorEtiquetas, ListaEtiquetas, recarregarEtiquetas, useEtiquetas } from '../componentes/etiquetas.tsx';
+import { OrigemContato } from '../componentes/origem.tsx';
 import { GavetaOportunidade, Historico, OpcoesEtapas } from '../componentes/oportunidade.tsx';
 
 export function Contatos() {
@@ -179,7 +180,7 @@ export function Contatos() {
                     onChange={() => setSelecionados(todos ? new Set() : new Set(lista.map((c) => c.id)))} />
                 </th>
               )}
-              <th>Nome</th><th>Telefone</th><th className="col-opcional">E-mail</th><th>Em aberto</th><th className="col-opcional">Atualizado</th>
+              <th>Nome</th><th>Telefone</th><th className="col-opcional">E-mail</th><th className="col-opcional">Origem</th><th>Em aberto</th><th className="col-opcional">Atualizado</th>
             </tr>
           </thead>
           <tbody>
@@ -196,6 +197,7 @@ export function Contatos() {
                 <td><strong>{c.nome ?? 'Sem nome'}</strong> <ListaEtiquetas lista={c.etiquetas} max={3} /></td>
                 <td className="num">{telefone(c.telefone)}</td>
                 <td className="col-opcional">{c.email ?? <span className="mudo">—</span>}</td>
+                <td className="col-opcional mudo">{c.origemLead}</td>
                 <td className="num">{c.oportunidadesAbertas}</td>
                 <td className="col-opcional mudo">{tempoRelativo(c.atualizadoEm)}</td>
               </tr>
@@ -419,6 +421,7 @@ export function ContatoDetalhe({ id }: { id: string }) {
                 <textarea id="cd-obs" className="entrada" value={form.observacoes} disabled={!perm.editarContatos}
                   onChange={(e) => setForm({ ...form, observacoes: e.target.value })} />
               </Campo>
+              <OrigemContato contato={c} aoMudar={() => void carga.recarregar({ silencioso: true })} />
               <div className="campo">
                 <span className="rotulo">Etiquetas</span>
                 <EditorEtiquetas contato={c} aoMudar={() => void carga.recarregar({ silencioso: true })} />

@@ -45,6 +45,7 @@ import {
   arquivoDaMensagem, exibivel, fotoDoContato, LIMITE_ENVIO_BYTES, mimeBase, miniaturaDaMensagem, type Arquivo,
 } from './servicos/midia.ts';
 import type { AnexoEnvio } from './servicos/conversas.ts';
+import { resultados } from './servicos/resultados.ts';
 
 /** Nome de arquivo seguro para o cabeçalho de download. */
 function disposicao(tipo: 'inline' | 'attachment', nome: string | null): string {
@@ -347,6 +348,7 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
     nome: z.string().trim().max(200).nullable().optional(),
     email: z.string().trim().max(200).email('E-mail inválido.').nullable().optional().or(z.literal('').transform(() => null)),
     observacoes: textoOpcional,
+    fonte: z.string().trim().max(60, 'Use no máximo 60 caracteres.').nullable().optional(),
   };
 
   r.get('/api/contatos', async (c) => ({
@@ -441,6 +443,18 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
         periodo,
       })),
     };
+  });
+
+  // Painel de resultados: tem valores financeiros, então só administração/supervisão (F-05).
+  r.get('/api/resultados', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'ver o painel de resultados');
+    const data = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Data inválida.');
+    const q = c.url.searchParams;
+    const de = data.parse(q.get('de'));
+    const ate = data.parse(q.get('ate'));
+    const funil = q.get('funil') ? uuid.parse(q.get('funil')) : null;
+    return { corpo: await comTenant(ctx, (db) => resultados(db, de, ate, funil)) };
   });
 
   r.get('/api/atividades/resumo', async (c) => {

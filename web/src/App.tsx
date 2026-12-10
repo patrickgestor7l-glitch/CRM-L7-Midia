@@ -8,6 +8,7 @@ import { ModalNovoLead, ModalSimulador } from './componentes/modais.tsx';
 import { Caixa } from './telas/Caixa.tsx';
 import { Funil } from './telas/Funil.tsx';
 import { Agenda } from './telas/Agenda.tsx';
+import { Resultados } from './telas/Resultados.tsx';
 import { ModalNotificacoes, useVigiaNovidades } from './componentes/notificacoes.tsx';
 import { ContatoDetalhe, Contatos } from './telas/Contatos.tsx';
 import { Login } from './telas/Login.tsx';
@@ -94,6 +95,7 @@ function Casca() {
   let tela: ReactNode = <Caixa />;
   if (caminho.startsWith('/funil')) { titulo = 'Funil de vendas'; tela = <Funil />; }
   else if (caminho.startsWith('/agenda')) { titulo = 'Agenda'; tela = <Agenda />; }
+  else if (caminho.startsWith('/resultados') && sessao.permissoes.gerenciarConfig) { titulo = 'Resultados'; tela = <Resultados />; }
   else if (contato) { titulo = 'Contato'; tela = <ContatoDetalhe key={contato[1]} id={contato[1]!} />; }
   else if (caminho.startsWith('/contatos')) { titulo = 'Contatos'; tela = <Contatos />; }
   else if (caminho.startsWith('/configuracoes')) { titulo = 'Configurações'; tela = <Configuracoes />; }
@@ -130,6 +132,7 @@ function Casca() {
                 aria-label={`${agenda.atrasadas} atrasadas, ${agenda.hoje} para hoje`}>{agenda.atrasadas + agenda.hoje}</span>
             : null)}
           {link('/contatos', <IconeContatos />, 'Contatos')}
+          {sessao.permissoes.gerenciarConfig && link('/resultados', <IconeResultados />, 'Resultados')}
           {sessao.permissoes.gerenciarConfig && link('/configuracoes', <IconeConfig />, <>Config<span className="nav-resto">urações</span></>)}
         </nav>
         <div className="lateral-rodape">
@@ -190,6 +193,9 @@ const IconeFunil = () => (
 );
 const IconeAgenda = () => (
   <Traco><rect x="3.5" y="5" width="17" height="15" rx="2" /><path d="M3.5 10h17M8 3v4M16 3v4" /><path d="m9 15 2 2 4-4" /></Traco>
+);
+const IconeResultados = () => (
+  <Traco><path d="M4 20h16" /><path d="M7 16v-4M12 16V7M17 16v-6" /></Traco>
 );
 const IconeContatos = () => (
   <Traco><path d="M17 19v-1.2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4V19" /><circle cx="10" cy="7" r="3.4" /><path d="M17.5 13.2a3.6 3.6 0 0 1 3.5 3.6V19" /></Traco>

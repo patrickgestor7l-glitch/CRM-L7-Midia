@@ -635,3 +635,35 @@ textarea.entrada { resize: vertical; min-height: 72px; }
 .paleta { display: flex; gap: 5px; }
 .cor-opcao { width: 22px; height: 22px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; }
 .cor-opcao[aria-pressed='true'] { border-color: var(--tinta); box-shadow: 0 0 0 2px #fff inset; }
+
+/* ───────── Origem do lead e painel de resultados ───────── */
+.origem-contato { display: grid; gap: 5px; }
+.selo-anuncio { justify-self: start; background: #eef2ff; color: #3730a3; border: 1px solid #c7d2fe; }
+.barra-resultados { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-end; margin-bottom: 16px; }
+.barra-resultados .abas { padding: 0; border-bottom: 1px solid var(--linha); }
+.barra-resultados .abas button { flex: none; }
+.barra-resultados .datas { display: flex; gap: 6px; align-items: center; }
+.barra-resultados .datas .entrada { width: auto; }
+.indicadores { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.total-alerta strong { color: var(--perigo, #b42318); }
+.bloco-resultado header { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.bloco-resultado + .bloco-resultado, .grade-resultados { margin-top: 16px; }
+.grade-resultados { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 16px; }
+.grade-resultados .bloco-resultado { margin-top: 0; }
+.grafico-dias { display: flex; align-items: flex-end; gap: 2px; height: 140px; border-bottom: 1px solid var(--linha-forte); }
+.grafico-dias .coluna-dia { flex: 1; height: 100%; display: flex; align-items: flex-end; min-width: 3px; cursor: default; }
+.grafico-dias .coluna-dia:hover { background: var(--superficie-2); }
+.grafico-dias .barra { display: block; width: 100%; background: var(--azul); border-radius: 4px 4px 0 0; min-height: 0; }
+.eixo-dias { display: flex; justify-content: space-between; font-size: 12px; margin-top: 4px; }
+.tabela-resultado td, .tabela-resultado th { padding-top: 7px; padding-bottom: 7px; }
+.tabela-resultado tbody tr { cursor: default; }
+.barra-linha { display: block; height: 4px; background: var(--superficie-2); border-radius: 4px; margin-top: 4px; overflow: hidden; }
+.barra-linha span { display: block; height: 100%; background: var(--azul); border-radius: 4px; }
+.linha-etapa { display: grid; grid-template-columns: minmax(90px, 160px) 1fr 36px 110px; gap: 10px; align-items: center; padding: 5px 0; font-size: 13.5px; }
+.linha-etapa .barra-linha { height: 8px; margin: 0; }
+.linha-etapa .num { text-align: right; }
+.lista-motivos { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.lista-motivos li { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--linha); font-size: 14px; }
+.nota-rodape { margin: 10px 0 0; font-size: 12px; color: var(--tinta-3); }
+@media (max-width: 1250px) { .indicadores { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .indicadores { grid-template-columns: repeat(2, minmax(0, 1fr)); } .grade-resultados { grid-template-columns: 1fr; } .linha-etapa { grid-template-columns: 90px 1fr 28px; } .linha-etapa .mudo { display: none; } }

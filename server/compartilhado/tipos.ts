@@ -72,6 +72,10 @@ export interface ContatoDTO {
   email: string | null;
   observacoes: string | null;
   origem: string | null;
+  /** "De onde veio", preenchido pela equipe. */
+  fonte: string | null;
+  /** Origem exibida: anúncio identificado > o que a equipe preencheu > canal de entrada. */
+  origemLead: string;
   criadoEm: string;
   atualizadoEm: string;
   etiquetas: EtiquetaDTO[];
@@ -298,4 +302,37 @@ export interface RespostaRapidaDTO {
   titulo: string;
   texto: string;
   atualizadoEm: string;
+}
+
+// ─────────────────────────── Painel de resultados ───────────────────────────
+
+export interface ResultadosDTO {
+  de: string;
+  ate: string;
+  /** Nome do funil filtrado; null = todos os funis. */
+  funilNome: string | null;
+  totais: {
+    leadsNovos: number;
+    vendas: number;
+    perdas: number;
+    valorFechadoCents: number;
+    valorRecebidoCents: number;
+    ticketMedioCents: number | null;
+    /** Dos leads novos do período, % que já virou venda. */
+    conversaoPct: number | null;
+    emAberto: number;
+    valorEmAbertoCents: number;
+    conversasNovas: number;
+    semResposta: number;
+    /** Mediana, em minutos corridos. */
+    primeiraRespostaMin: number | null;
+  };
+  porOrigem: { origem: string; leads: number; vendas: number; valorFechadoCents: number }[];
+  porAtendente: {
+    usuarioId: string | null; nome: string; leads: number; vendas: number; perdas: number; valorFechadoCents: number;
+    respostas: number; primeiraRespostaMin: number | null;
+  }[];
+  motivosPerda: { motivo: string; quantidade: number }[];
+  funilAtual: { nome: string | null; etapas: { etapa: string; quantidade: number; valorCents: number }[] };
+  porDia: { dia: string; leads: number; vendas: number }[];
 }

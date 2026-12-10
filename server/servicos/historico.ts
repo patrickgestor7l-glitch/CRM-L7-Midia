@@ -23,6 +23,7 @@ const ROTULOS: Record<string, string> = {
   email: 'E-mail',
   observacoes: 'Observações',
   opt_out: 'Não quer receber contato',
+  fonte: 'De onde veio',
 };
 
 const STATUS: Record<string, string> = { em_aberto: 'Em aberto', ganho: 'Ganho', perdido: 'Perdido' };

@@ -18,7 +18,7 @@ export const ETIQUETAS_SQL = (alias: string) => `(SELECT coalesce(json_agg(json_
 export const CAMPOS_SQL = (alias: string) => `(SELECT coalesce(json_object_agg(v.campo_id, v.valor), '{}'::json)
      FROM contato_campo_valor v WHERE v.contato_id = ${alias}.id)`;
 /** SELECT de contato com etiquetas e campos. Use com `WHERE ct.id = ...`. */
-export const SELECT_CONTATO = `SELECT ct.*, ${ETIQUETAS_SQL('ct')} AS etiquetas, ${CAMPOS_SQL('ct')} AS campos FROM contato ct`;
+export const SELECT_CONTATO = `SELECT ct.*, origem_do_lead(ct.id) AS origem_lead, ${ETIQUETAS_SQL('ct')} AS etiquetas, ${CAMPOS_SQL('ct')} AS campos FROM contato ct`;
 
 export const SELECT_OPORTUNIDADE = `
   SELECT o.*, c.nome AS contato_nome, c.telefone_e164 AS contato_telefone, ${ETIQUETAS_SQL('c')} AS contato_etiquetas,
@@ -82,6 +82,8 @@ export function paraContato(r: Linha): ContatoDTO {
     email: txt(r['email']),
     observacoes: txt(r['observacoes']),
     origem: txt(r['origem']),
+    fonte: txt(r['fonte']),
+    origemLead: txt(r['origem_lead']) ?? 'Não informada',
     criadoEm: isoObrig(r['criado_em']),
     atualizadoEm: isoObrig(r['atualizado_em']),
     etiquetas: (r['etiquetas'] as EtiquetaDTO[] | undefined) ?? [],
