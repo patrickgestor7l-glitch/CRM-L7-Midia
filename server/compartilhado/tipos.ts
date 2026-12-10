@@ -81,14 +81,50 @@ export interface MetricasAnuncioDTO {
   leadsMeta: number;
   comprasMeta: number;
   valorComprasMetaCents: number;
+  /** Todos os cliques (inclui curtir, abrir perfil, expandir texto...). */
+  cliques: number;
+  /** null = o Meta não mandou esse número para esta conta (não é zero). */
+  visitasPerfil: number | null;
+  seguidores: number | null;
+  /** Vezes que um vídeo do anúncio começou a tocar. */
+  reproducoesVideo: number;
+}
+
+export interface CriativoAnuncioDTO {
+  /** Id do anúncio no Meta. */
+  id: string;
+  nome: string;
+  campanha: string;
+  status: string | null;
+  tipo: 'video' | 'imagem' | 'carrossel' | 'outro';
+  /** Imagem do criativo (ou capa do vídeo), servida pelo CDN do Meta. */
+  imagemUrl: string | null;
+  /** Arquivo do vídeo para tocar na tela; null quando o Meta não libera (aí vale o link). */
+  videoUrl: string | null;
+  /** Link da publicação no Instagram/Facebook. */
+  linkPublicacao: string | null;
+  titulo: string | null;
+  texto: string | null;
+  metricas: MetricasAnuncioDTO;
 }
 
 export interface AnunciosMetaDTO {
+  /**
+   * 'agencia': análise completa (comparação com o período anterior, público,
+   * plataformas, diagnóstico). 'cliente': relatório enxuto — o servidor nem
+   * manda o que é só da análise.
+   */
+  visao: 'agencia' | 'cliente';
   de: string;
   ate: string;
   conta: { id: string; nome: string; moeda: string };
   atual: MetricasAnuncioDTO;
-  anterior: MetricasAnuncioDTO;
+  /** Só na visão da agência. */
+  anterior: MetricasAnuncioDTO | null;
+  /** Os anúncios com melhor resultado no período, com a mídia. */
+  criativos: CriativoAnuncioDTO[];
+  /** Como os criativos foram ordenados. */
+  criterioCriativos: 'custo_resultado' | 'ctr' | 'investimento';
   /** Do lado do CRM, no mesmo período. */
   crm: {
     leadsAnuncio: number;
@@ -96,7 +132,7 @@ export interface AnunciosMetaDTO {
     vendasAnuncio: number;
     receitaAnuncioCents: number;
   };
-  porDia: { dia: string; investimentoCents: number; conversas: number; cliquesLink: number }[];
+  porDia: { dia: string; investimentoCents: number; conversas: number; cliquesLink: number; impressoes: number; resultados: number }[];
   campanhas: (MetricasAnuncioDTO & { id: string; nome: string; status: string | null })[];
   publico: { idade: string; genero: 'masculino' | 'feminino' | 'outro'; investimentoCents: number; resultados: number }[];
   plataformas: { plataforma: string; investimentoCents: number; resultados: number }[];

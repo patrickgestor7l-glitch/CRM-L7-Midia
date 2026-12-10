@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import { criarBancoTeste, subirApi, type ApiTeste, type BancoTeste, type Cliente } from './ambiente.ts';
 import { metricas, normalizarConta } from '../../server/servicos/anuncios-meta.ts';
+import { SENHA_DEMO } from '../../seed/demo.ts';
 
 const TOKEN = 'EAAtesteTokenAnuncios1234567890abcdef';
 let b: BancoTeste;
@@ -34,6 +35,22 @@ before(async () => {
     const p = u.pathname.replace('/v25.0/', '');
     const q = u.searchParams;
     if (p === 'act_123456789') return enviar({ id: 'act_123456789', name: 'Conta Aurora', currency: 'BRL' });
+    if (p === '' && q.get('ids') === 'ad2,ad1') {
+      return enviar({
+        ad1: { effective_status: 'ACTIVE', creative: { object_type: 'PHOTO', image_url: 'https://scontent.xx.fbcdn.net/foto.jpg', title: 'Botox', body: 'Agende já' } },
+        ad2: { effective_status: 'ACTIVE', creative: { object_type: 'VIDEO', video_id: 'v9', thumbnail_url: 'https://evil.example.com/x.jpg', instagram_permalink_url: 'https://www.instagram.com/p/abc/' } },
+      });
+    }
+    if (p === '' && q.get('ids') === 'v9') {
+      return enviar({ v9: { source: 'https://video.xx.fbcdn.net/v.mp4', picture: 'https://scontent.xx.fbcdn.net/capa.jpg' } });
+    }
+    if (q.get('level') === 'ad') {
+      return enviar({ data: [
+        { ad_id: 'ad1', ad_name: 'Foto antes/depois', campaign_name: 'Botox WhatsApp', spend: '60.00', impressions: '6000', inline_link_clicks: '50', actions: acoes(4) },
+        { ad_id: 'ad2', ad_name: 'Vídeo depoimento', campaign_name: 'Botox WhatsApp', spend: '40.00', impressions: '4000', inline_link_clicks: '50', actions: acoes(6),
+          video_play_actions: [{ action_type: 'video_view', value: '900' }] },
+      ] });
+    }
     if (p === 'act_123456789/campaigns') return enviar({ data: [{ id: 'c1', effective_status: 'ACTIVE' }, { id: 'c2', effective_status: 'PAUSED' }] });
     if (p !== 'act_123456789/insights') return enviar({ error: { code: 100, message: 'Unknown path' } }, 400);
     if (q.get('time_increment') === '1') {
@@ -56,7 +73,8 @@ before(async () => {
     }
     const range = JSON.parse(q.get('time_range') ?? '{}') as { since: string };
     if (range.since === '2026-12-01') {
-      return enviar({ data: [{ spend: '100.00', impressions: '10000', reach: '6000', frequency: '1.67', inline_link_clicks: '100', actions: acoes(10, 1) }] });
+      return enviar({ data: [{ spend: '100.00', impressions: '10000', reach: '6000', frequency: '1.67', inline_link_clicks: '100', clicks: '180',
+        actions: [...acoes(10, 1), { action_type: 'instagram_profile_follow', value: '12' }, { action_type: 'instagram_profile_visit', value: '75' }] }] });
     }
     return enviar({ data: [{ spend: '80.00', impressions: '9000', reach: '5000', inline_link_clicks: '60', actions: acoes(6) }] });
   });
@@ -74,6 +92,30 @@ after(async () => {
   await b.fechar();
   await new Promise<void>((r) => mock.close(() => r()));
 });
+
+/** Navegador mínimo com pote de cookies (para o acesso de suporte da agência). */
+function navegador() {
+  const pote = new Map<string, string>();
+  async function chamar(metodo: string, caminho: string, corpo?: unknown) {
+    const resp = await fetch(`${api.base}${caminho}`, {
+      method: metodo,
+      headers: {
+        cookie: [...pote].map(([k, v]) => `${k}=${v}`).join('; '),
+        ...(corpo !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: corpo !== undefined ? JSON.stringify(corpo) : undefined,
+    });
+    for (const c of resp.headers.getSetCookie()) {
+      const [par, ...attrs] = c.split(';');
+      const [k, v] = par!.split('=') as [string, string];
+      if (attrs.some((a) => a.trim() === 'Max-Age=0')) pote.delete(k.trim());
+      else pote.set(k.trim(), v ?? '');
+    }
+    const t = await resp.text();
+    return { status: resp.status, corpo: t ? JSON.parse(t) : null };
+  }
+  return { get: (c: string) => chamar('GET', c), post: (c: string, corpo: unknown = {}) => chamar('POST', c, corpo) };
+}
 
 describe('excluir cliente da agência', () => {
   test('exige operador, cliente bloqueado e o nome digitado; apaga tudo só daquele cliente', async () => {
@@ -201,7 +243,7 @@ describe('painel de anúncios do Meta', () => {
     assert.equal(p.conta.nome, 'Conta Aurora');
     assert.equal(p.atual.investimentoCents, 10000);
     assert.equal(p.atual.conversas, 10);
-    assert.equal(p.anterior.investimentoCents, 8000);
+
     // Período anterior: os 7 dias antes de 01/12.
     const ant = pedidos.find((x) => x.params.get('time_range')?.includes('2026-11-24'));
     assert.ok(ant, 'pediu o período anterior');
@@ -210,15 +252,58 @@ describe('painel de anúncios do Meta', () => {
     assert.equal(p.porDia[1].investimentoCents, 5000);
     assert.equal(p.campanhas[0].nome, 'Botox WhatsApp');
     assert.equal(p.campanhas[0].status, 'ACTIVE');
-    assert.equal(p.publico.length, 2);
-    assert.equal(p.publico[0].genero, 'feminino');
-    assert.equal(p.plataformas[0].plataforma, 'instagram');
     assert.equal(typeof p.crm.leadsTotal, 'number');
+
+    // O dono da clínica recebe o relatório do cliente: sem comparação nem análise.
+    assert.equal(p.visao, 'cliente');
+    assert.equal(p.anterior, null);
+    assert.deepEqual(p.publico, []);
+    assert.deepEqual(p.plataformas, []);
+    // Métricas do relatório.
+    assert.equal(p.atual.cliques, 180);
+    assert.equal(p.atual.seguidores, 12);
+    assert.equal(p.atual.visitasPerfil, 75);
+    // Criativos: menor custo por resultado primeiro (vídeo: R$ 6,67 < foto: R$ 15).
+    assert.equal(p.criterioCriativos, 'custo_resultado');
+    assert.deepEqual(p.criativos.map((c: { id: string }) => c.id), ['ad2', 'ad1']);
+    const [video, foto] = p.criativos;
+    assert.equal(video.tipo, 'video');
+    assert.equal(video.videoUrl, 'https://video.xx.fbcdn.net/v.mp4');
+    // Endereço fora do CDN do Meta é descartado; fica a capa do vídeo.
+    assert.equal(video.imagemUrl, 'https://scontent.xx.fbcdn.net/capa.jpg');
+    assert.equal(video.linkPublicacao, 'https://www.instagram.com/p/abc/');
+    assert.equal(video.metricas.reproducoesVideo, 900);
+    assert.equal(foto.tipo, 'imagem');
+    assert.equal(foto.texto, 'Agende já');
+    assert.ok(!JSON.stringify(p).includes(TOKEN));
 
     // Segunda leitura em seguida: vem da memória, sem nova chamada ao Meta.
     const antes = pedidos.length;
     assert.equal((await patricia.get('/api/anuncios?de=2026-12-01&ate=2026-12-07')).status, 200);
     assert.equal(pedidos.length, antes);
+  });
+
+  test('a agência vê a análise completa e pode ver como o cliente vê', async () => {
+    const nav = navegador();
+    const entrou = await nav.post('/api/sessao', { email: 'agencia@l7.demo', senha: SENHA_DEMO });
+    assert.equal(entrou.status, 204, JSON.stringify(entrou.corpo));
+    const lista = (await nav.get('/api/plataforma/clientes')).corpo as { id: string; nome: string }[];
+    const aurora = lista.find((c) => c.nome === 'Clínica Aurora Estética')!;
+    assert.equal((await nav.post(`/api/plataforma/clientes/${aurora.id}/acessar`)).status, 204);
+    const r = await nav.get('/api/anuncios?de=2026-12-01&ate=2026-12-07');
+    assert.equal(r.status, 200, JSON.stringify(r.corpo));
+    assert.equal(r.corpo.visao, 'agencia');
+    assert.equal(r.corpo.anterior.investimentoCents, 8000);
+    assert.equal(r.corpo.publico.length, 2);
+    assert.equal(r.corpo.publico[0].genero, 'feminino');
+    assert.equal(r.corpo.plataformas[0].plataforma, 'instagram');
+    const comoCliente = await nav.get('/api/anuncios?de=2026-12-01&ate=2026-12-07&como=cliente');
+    assert.equal(comoCliente.corpo.visao, 'cliente');
+    assert.equal(comoCliente.corpo.anterior, null);
+    // O cliente não consegue pedir a análise da agência.
+    const tentativa = await patricia.get('/api/anuncios?de=2026-12-01&ate=2026-12-07&como=agencia');
+    assert.equal(tentativa.corpo.visao, 'cliente');
+    assert.equal(tentativa.corpo.anterior, null);
   });
 
   test('token vencido: mensagem clara, sem eco do token', async () => {

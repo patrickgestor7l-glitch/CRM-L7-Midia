@@ -318,7 +318,12 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
     const data = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
     const de = data.parse(c.url.searchParams.get('de'));
     const ate = data.parse(c.url.searchParams.get('ate'));
-    return { corpo: await comTenant(ctx, (db) => painelAnuncios(db, de, ate, o.chaveMestra ?? null, o.meta ?? META_PADRAO, ctx.empresaId!)) };
+    // Análise completa só para a agência (acesso de suporte ou operador da
+    // plataforma). O cliente recebe o relatório enxuto. A agência pode pedir
+    // ?como=cliente para ver exatamente o que o cliente vê — nunca o contrário.
+    const agencia = Boolean(await sessaoDeSuporte(c.sessao!.tokenHash)) || await ehOperador(ctx.usuarioId!);
+    const visao = agencia && c.url.searchParams.get('como') !== 'cliente' ? 'agencia' as const : 'cliente' as const;
+    return { corpo: await comTenant(ctx, (db) => painelAnuncios(db, de, ate, o.chaveMestra ?? null, o.meta ?? META_PADRAO, ctx.empresaId!, visao)) };
   });
 
   r.post('/api/plataforma/clientes/:id/acessar', async (c) => {

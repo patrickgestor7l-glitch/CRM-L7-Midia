@@ -121,7 +121,9 @@ export function lerCorpo(req: IncomingMessage, maxBytes: number): Promise<{ text
 
 export const CABECALHOS_SEGURANCA: Record<string, string> = {
   'Content-Security-Policy':
-    "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; " +
+    // Imagens e vídeos dos criativos vêm direto do CDN do Meta (painel de anúncios).
+    "default-src 'self'; img-src 'self' data: https://*.fbcdn.net https://*.cdninstagram.com; " +
+    "media-src 'self' https://*.fbcdn.net; style-src 'self' 'unsafe-inline'; font-src 'self'; " +
     "connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'same-origin',

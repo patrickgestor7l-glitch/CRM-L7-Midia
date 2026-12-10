@@ -56,7 +56,7 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
   foram preservados, então restyle se faz lá, sem mexer nas telas. **A
   hachura que marca o que é simulado é trava de honestidade do produto:
   não remova.** Proposta aprovada pelo Patrick antes de aplicar.
-- **270 testes de integração contra Postgres real, 0 falhas; 103
+- **271 testes de integração contra Postgres real, 0 falhas; 103
   unitários; 12/12 no e2e.** Rode `npm run verificar` antes de
   considerar qualquer entrega terminada. Dois bugs que faziam a
   verificação mentir já foram corrigidos (09/12/2026): o `spawn` do
@@ -252,6 +252,24 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
    etc.) precisa ser confirmado na conta do Patrick. Migração 0018; rotas
    `/api/plataforma/clientes/:id/excluir`, `/api/marca{,/logo}`,
    `/api/integracoes/meta-anuncios{,/excluir}`, `GET /api/anuncios?de&ate`.
+   **Painel de anúncios em duas visões (10/12/2026, aguardando deploy):**
+   decisão do Patrick: o cliente vê um **relatório enxuto e positivo** (investido,
+   conversas/leads, custo por resultado, cliques, CTR, CPM, CPC, alcance,
+   seguidores, visitas ao perfil, vídeos reproduzidos, campanhas sem "selos" de
+   crítica, melhores criativos) — sem comparação com o período anterior nem
+   leituras de alerta. A **análise completa** (variações ▲▼, leituras, frequência,
+   do anúncio à venda, público, plataformas) só para a agência (acesso de suporte
+   ou operador), com o botão "Como o cliente vê" (`?como=cliente`). Quem decide a
+   visão é o servidor (`visao` no DTO): para o cliente, `anterior`, `publico` e
+   `plataformas` nem saem do servidor, e `?como=agencia` não tem efeito.
+   **Melhores criativos:** até 8 anúncios (menor custo por resultado; sem
+   resultado, maior CTR), com imagem e **vídeo tocando na tela** (`source` do
+   vídeo no Graph). Só URLs `https` de `fbcdn.net`/`cdninstagram.com` passam
+   (CSP: `img-src`/`media-src` liberam só esses CDNs); se o Meta não liberar o
+   arquivo do vídeo, aparece "Assistir na publicação". **Seguidores e visitas ao
+   perfil** são lidos por nome de ação que **ainda não foi visto numa conta real**
+   (`/follow/`, `/profile_visit/`); sem o dado, o cartão some (nunca mostra 0
+   inventado). Tudo testado só com Meta falso (mock).
    **Automações de mensagem (10/12/2026, aguardando deploy):** tela
    **Automações** (admin/supervisor). Cinco tipos, todos opcionais, criados
    DESLIGADOS e 100% editáveis (decisão do Patrick: nada engessado): lembrete de
@@ -372,14 +390,14 @@ npm run demo             # roda local, Postgres embutido, dados de demo
 npm run demo:reset       # idem, zerando os dados
 npm run typecheck        # tsc --noEmit (backend + frontend)
 npm run test:unit        # testes unitários
-npm run test:integracao  # 270 testes contra Postgres real — rode sempre
+npm run test:integracao  # 271 testes contra Postgres real — rode sempre
 npm run test:e2e         # roteiro no Chromium
 npm run verificar        # typecheck + test + e2e — rode antes de entregar
 ```
 
 ### Antes de qualquer entrega
 1. `npm run typecheck` limpo.
-2. `npm run test:integracao` verde (270 testes hoje — se você adicionar
+2. `npm run test:integracao` verde (271 testes hoje — se você adicionar
    funcionalidade, adicione teste; se o número cair, pare e investigue).
 3. Se mudou frontend: `npx vite build web --emptyOutDir` sem erro.
 4. Revisar `git diff` antes de commitar — nenhum `.env`, nenhum token.

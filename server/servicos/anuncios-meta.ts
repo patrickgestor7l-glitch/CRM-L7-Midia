@@ -8,7 +8,7 @@
  * Token só no backend, cifrado; nunca em log nem em mensagem de erro.
  */
 import type { Cliente } from '../db/conexao.ts';
-import type { AnunciosMetaDTO, IntegracaoAnunciosDTO, MetricasAnuncioDTO } from '../compartilhado/tipos.ts';
+import type { AnunciosMetaDTO, CriativoAnuncioDTO, IntegracaoAnunciosDTO, MetricasAnuncioDTO } from '../compartilhado/tipos.ts';
 import { cifrarCredencial, decifrarCredencial } from '../lib/crypto.ts';
 import { ErroHttp } from '../http/roteador.ts';
 import type { ConfigMeta } from './conversoes-meta.ts';
@@ -85,7 +85,7 @@ type LinhaInsight = Record<string, unknown> & { actions?: Acao[]; action_values?
 
 class ErroMeta extends Error {}
 
-async function graph(cfg: ConfigMeta, caminho: string, params: Record<string, string>, token: string): Promise<LinhaInsight[]> {
+async function graphBruto(cfg: ConfigMeta, caminho: string, params: Record<string, string>, token: string): Promise<Record<string, unknown>> {
   const url = new URL(`${cfg.graphUrl}/${cfg.versao}/${caminho}`);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
   let resp: Response;
@@ -94,7 +94,7 @@ async function graph(cfg: ConfigMeta, caminho: string, params: Record<string, st
   } catch {
     throw new ErroMeta('O Meta não respondeu. Tente de novo em instantes.');
   }
-  let j: { data?: LinhaInsight[]; error?: { code?: number; message?: string; error_user_msg?: string } } & Record<string, unknown>;
+  let j: { error?: { code?: number; message?: string; error_user_msg?: string } } & Record<string, unknown>;
   try { j = await resp.json() as typeof j; } catch { throw new ErroMeta(`Resposta inesperada do Meta (HTTP ${resp.status}).`); }
   if (!resp.ok || j.error) {
     const code = j.error?.code;
@@ -106,7 +106,12 @@ async function graph(cfg: ConfigMeta, caminho: string, params: Record<string, st
     const m = (j.error?.error_user_msg || j.error?.message || `HTTP ${resp.status}`).replace(/EAA[A-Za-z0-9]+/g, '[token]').slice(0, 300);
     throw new ErroMeta(`O Meta recusou: ${m}`);
   }
-  return j.data ?? [j as LinhaInsight];
+  return j;
+}
+
+async function graph(cfg: ConfigMeta, caminho: string, params: Record<string, string>, token: string): Promise<LinhaInsight[]> {
+  const j = await graphBruto(cfg, caminho, params, token);
+  return (j['data'] as LinhaInsight[] | undefined) ?? [j as LinhaInsight];
 }
 
 const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
@@ -121,15 +126,27 @@ function acao(lista: Acao[] | undefined, tipos: string[]): number {
   }
   return 0;
 }
+/**
+ * Ação cujo nome casa com o padrão, ou null se o Meta não mandou nenhuma.
+ * Usado para seguidores e visitas ao perfil, cujos nomes no /insights ainda
+ * não foram vistos numa conta real (confirmar na conta do Patrick). Entre
+ * variações do mesmo número (ex.: "_v2"), fica o maior — nunca soma.
+ */
+function acaoPorPadrao(lista: Acao[] | undefined, padrao: RegExp, exceto?: RegExp): number | null {
+  const achadas = (lista ?? []).filter((x) => padrao.test(x.action_type) && !(exceto && exceto.test(x.action_type)));
+  return achadas.length ? Math.max(...achadas.map((x) => num(x.value))) : null;
+}
 const CONVERSA = ['onsite_conversion.messaging_conversation_started_7d'];
 const LEAD = ['lead', 'onsite_conversion.lead_grouped', 'offsite_conversion.fb_pixel_lead'];
 const COMPRA = ['omni_purchase', 'purchase', 'offsite_conversion.fb_pixel_purchase'];
+const VIDEO = ['video_view'];
 
 /** Métricas de uma linha do /insights. Exportado para os testes. */
 export function metricas(l: LinhaInsight | undefined): MetricasAnuncioDTO {
   const inv = cents(l?.['spend']);
   const imp = num(l?.['impressions']);
   const cliques = num(l?.['inline_link_clicks']);
+  const plays = l?.['video_play_actions'] as Acao[] | undefined;
   return {
     investimentoCents: inv,
     impressoes: imp,
@@ -143,10 +160,16 @@ export function metricas(l: LinhaInsight | undefined): MetricasAnuncioDTO {
     leadsMeta: acao(l?.actions, LEAD),
     comprasMeta: acao(l?.actions, COMPRA),
     valorComprasMetaCents: Math.round(acao(l?.action_values, COMPRA) * 100),
+    cliques: num(l?.['clicks']) || cliques,
+    visitasPerfil: acaoPorPadrao(l?.actions, /profile_visit/i),
+    seguidores: acaoPorPadrao(l?.actions, /follow/i, /unfollow/i),
+    reproducoesVideo: plays ? acao(plays, VIDEO) || num(plays[0]?.value) : acao(l?.actions, VIDEO),
   };
 }
 
 const resultadosDe = (l: LinhaInsight) => acao(l.actions, CONVERSA) + acao(l.actions, LEAD) + acao(l.actions, COMPRA);
+/** Resultado principal: conversa; se a conta não usa, lead; senão compra. */
+const resultadoPrincipal = (m: MetricasAnuncioDTO) => m.conversas || m.leadsMeta || m.comprasMeta;
 
 function diaMenos(iso: string, n: number): string {
   const d = new Date(`${iso}T12:00:00Z`);
@@ -154,8 +177,90 @@ function diaMenos(iso: string, n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+/** Só aceita endereço https do CDN do Meta/Instagram (a página do CRM só carrega mídia de lá). */
+function urlMidia(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  try {
+    const u = new URL(v);
+    return u.protocol === 'https:' && /(^|\.)(fbcdn\.net|cdninstagram\.com)$/.test(u.hostname) ? u.toString() : null;
+  } catch { return null; }
+}
+function urlPublicacao(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  try {
+    const u = new URL(v);
+    return u.protocol === 'https:' && /(^|\.)(instagram\.com|facebook\.com|fb\.watch)$/.test(u.hostname) ? u.toString() : null;
+  } catch { return null; }
+}
+const textoCurto = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
+
+/**
+ * Os melhores anúncios do período, com a mídia. Ordem: menor custo por
+ * resultado (entre os que tiveram resultado e gasto relevante); sem
+ * resultados, maior CTR; sem cliques, maior investimento. Falha aqui não
+ * derruba o painel: a área de criativos só fica vazia.
+ */
+async function buscarCriativos(cfg: ConfigMeta, conta: string, intervalo: string, token: string): Promise<{ lista: CriativoAnuncioDTO[]; criterio: AnunciosMetaDTO['criterioCriativos'] }> {
+  const linhas = await graph(cfg, `${conta}/insights`, {
+    level: 'ad', time_range: intervalo, limit: '60', sort: 'spend_descending',
+    fields: 'ad_id,ad_name,campaign_name,spend,impressions,reach,frequency,clicks,inline_link_clicks,actions,video_play_actions',
+  }, token);
+  const anuncios = linhas.map((l) => ({ id: String(l['ad_id']), nome: String(l['ad_name'] ?? ''), campanha: String(l['campaign_name'] ?? ''), m: metricas(l) }))
+    .filter((a) => a.id && a.id !== 'undefined' && a.m.investimentoCents > 0);
+  if (!anuncios.length) return { lista: [], criterio: 'custo_resultado' };
+  const total = anuncios.reduce((s, a) => s + a.m.investimentoCents, 0);
+  const comResultado = anuncios.filter((a) => resultadoPrincipal(a.m) > 0 && a.m.investimentoCents >= total * 0.02);
+  let criterio: AnunciosMetaDTO['criterioCriativos'];
+  let ordem: typeof anuncios;
+  if (comResultado.length) {
+    criterio = 'custo_resultado';
+    ordem = comResultado.sort((x, y) => x.m.investimentoCents / resultadoPrincipal(x.m) - y.m.investimentoCents / resultadoPrincipal(y.m));
+  } else if (anuncios.some((a) => a.m.cliquesLink > 0)) {
+    criterio = 'ctr';
+    ordem = anuncios.filter((a) => a.m.impressoes >= 300).sort((x, y) => (y.m.ctrPct ?? 0) - (x.m.ctrPct ?? 0));
+  } else {
+    criterio = 'investimento';
+    ordem = anuncios;
+  }
+  const topo = ordem.slice(0, 8);
+  if (!topo.length) return { lista: [], criterio };
+
+  const det = await graphBruto(cfg, '', {
+    ids: topo.map((a) => a.id).join(','),
+    fields: 'effective_status,creative.thumbnail_width(720).thumbnail_height(720){object_type,thumbnail_url,image_url,video_id,title,body,instagram_permalink_url,effective_object_story_id,object_story_spec}',
+  }, token).catch(() => ({} as Record<string, unknown>));
+  type Criativo = Record<string, unknown> & { object_story_spec?: { video_data?: { video_id?: string; image_url?: string }; link_data?: { child_attachments?: unknown[] } } };
+  const criativo = (id: string) => ((det[id] as Record<string, unknown> | undefined)?.['creative'] ?? {}) as Criativo;
+  const videoDe = (c: Criativo) => String(c['video_id'] ?? c.object_story_spec?.video_data?.video_id ?? '') || null;
+
+  const videos = [...new Set(topo.map((a) => videoDe(criativo(a.id))).filter((v): v is string => Boolean(v)))];
+  const vd = videos.length
+    ? await graphBruto(cfg, '', { ids: videos.join(','), fields: 'source,picture,permalink_url' }, token).catch(() => ({} as Record<string, unknown>))
+    : {};
+
+  const lista = topo.map((a): CriativoAnuncioDTO => {
+    const c = criativo(a.id);
+    const video = videoDe(c);
+    const v = (video ? vd[video] : undefined) as Record<string, unknown> | undefined;
+    const tipoObj = String(c['object_type'] ?? '').toUpperCase();
+    const carrossel = Array.isArray(c.object_story_spec?.link_data?.child_attachments);
+    const story = typeof c['effective_object_story_id'] === 'string' ? `https://www.facebook.com/${c['effective_object_story_id']}` : null;
+    return {
+      id: a.id, nome: a.nome, campanha: a.campanha,
+      status: typeof (det[a.id] as Record<string, unknown> | undefined)?.['effective_status'] === 'string' ? String((det[a.id] as Record<string, unknown>)['effective_status']) : null,
+      tipo: video || tipoObj === 'VIDEO' ? 'video' : carrossel ? 'carrossel' : tipoObj === 'PHOTO' || c['image_url'] || c['thumbnail_url'] ? 'imagem' : 'outro',
+      imagemUrl: urlMidia(c['image_url']) ?? urlMidia(v?.['picture']) ?? urlMidia(c['thumbnail_url']),
+      videoUrl: urlMidia(v?.['source']),
+      linkPublicacao: urlPublicacao(c['instagram_permalink_url']) ?? urlPublicacao(v?.['permalink_url'] ? `https://www.facebook.com${String(v['permalink_url'])}` : null) ?? urlPublicacao(story),
+      titulo: textoCurto(c['title'], 200), texto: textoCurto(c['body'], 600),
+      metricas: a.m,
+    };
+  });
+  return { lista, criterio };
+}
+
 export async function painelAnuncios(
-  c: Cliente, de: string, ate: string, chaveMestra: Buffer | null, cfg: ConfigMeta, empresaId: string,
+  c: Cliente, de: string, ate: string, chaveMestra: Buffer | null, cfg: ConfigMeta, empresaId: string, visao: 'agencia' | 'cliente' = 'cliente',
 ): Promise<AnunciosMetaDTO> {
   if (ate < de) throw new ErroHttp(422, 'periodo_invalido', 'A data final vem antes da inicial.');
   const dias = Math.round((Date.parse(ate) - Date.parse(de)) / 86400000) + 1;
@@ -180,17 +285,18 @@ export async function painelAnuncios(
     const token = decifrarCredencial(cifrado, chaveMestra);
     const ant = { since: diaMenos(de, dias), until: diaMenos(de, 1) };
     const intervalo = JSON.stringify({ since: de, until: ate });
-    const campos = 'spend,impressions,reach,frequency,inline_link_clicks,actions,action_values';
+    const campos = 'spend,impressions,reach,frequency,clicks,inline_link_clicks,actions,action_values,video_play_actions';
     try {
-      const [conta, atual, anterior, porDia, campanhas, estados, publico, plataformas] = await Promise.all([
+      const [conta, atual, anterior, porDia, campanhas, estados, publico, plataformas, criativos] = await Promise.all([
         graph(cfg, conf.conta_id, { fields: 'name,currency' }, token),
         graph(cfg, `${conf.conta_id}/insights`, { fields: campos, time_range: intervalo }, token),
         graph(cfg, `${conf.conta_id}/insights`, { fields: campos, time_range: JSON.stringify(ant) }, token),
-        graph(cfg, `${conf.conta_id}/insights`, { fields: 'spend,inline_link_clicks,actions', time_range: intervalo, time_increment: '1', limit: '400' }, token),
+        graph(cfg, `${conf.conta_id}/insights`, { fields: 'spend,impressions,inline_link_clicks,actions', time_range: intervalo, time_increment: '1', limit: '400' }, token),
         graph(cfg, `${conf.conta_id}/insights`, { fields: `campaign_id,campaign_name,${campos}`, level: 'campaign', time_range: intervalo, limit: '200' }, token),
         graph(cfg, `${conf.conta_id}/campaigns`, { fields: 'id,effective_status', limit: '500' }, token).catch(() => [] as LinhaInsight[]),
         graph(cfg, `${conf.conta_id}/insights`, { fields: 'spend,actions', breakdowns: 'age,gender', time_range: intervalo, limit: '200' }, token),
         graph(cfg, `${conf.conta_id}/insights`, { fields: 'spend,actions', breakdowns: 'publisher_platform', time_range: intervalo, limit: '50' }, token),
+        buscarCriativos(cfg, conf.conta_id, intervalo, token).catch(() => ({ lista: [] as CriativoAnuncioDTO[], criterio: 'custo_resultado' as const })),
       ]);
       const status = new Map(estados.map((e) => [String(e['id']), String(e['effective_status'] ?? '')]));
       const mapaDia = new Map(porDia.map((l) => [String(l['date_start']), l]));
@@ -198,13 +304,19 @@ export async function painelAnuncios(
       for (let i = 0; i < dias; i++) {
         const d = diaMenos(ate, dias - 1 - i);
         const l = mapaDia.get(d);
-        serie.push({ dia: d, investimentoCents: cents(l?.['spend']), conversas: l ? acao(l.actions, CONVERSA) : 0, cliquesLink: num(l?.['inline_link_clicks']) });
+        serie.push({
+          dia: d, investimentoCents: cents(l?.['spend']), conversas: l ? acao(l.actions, CONVERSA) : 0,
+          cliquesLink: num(l?.['inline_link_clicks']), impressoes: num(l?.['impressions']), resultados: l ? resultadosDe(l) : 0,
+        });
       }
       base = {
+        visao: 'agencia',
         de, ate,
         conta: { id: conf.conta_id, nome: String(conta[0]?.['name'] ?? conf.conta_id), moeda: String(conta[0]?.['currency'] ?? 'BRL') },
         atual: metricas(atual[0]),
         anterior: metricas(anterior[0]),
+        criativos: criativos.lista,
+        criterioCriativos: criativos.criterio,
         crm: { leadsAnuncio: 0, leadsTotal: 0, vendasAnuncio: 0, receitaAnuncioCents: 0 },
         porDia: serie,
         campanhas: campanhas
@@ -242,7 +354,7 @@ export async function painelAnuncios(
                     origem_do_lead(o.contato_id) LIKE 'Anúncio:%' AS anuncio
                FROM oportunidade o) x
       WHERE criada OR vendida`, [de, ate])).rows[0]!;
-  return {
+  const completo: AnunciosMetaDTO = {
     ...base,
     crm: {
       leadsTotal: num(crm['leads_total']),
@@ -251,4 +363,7 @@ export async function painelAnuncios(
       receitaAnuncioCents: num(crm['receita']),
     },
   };
+  if (visao === 'agencia') return completo;
+  // Relatório do cliente: o que é só da análise da agência nem sai do servidor.
+  return { ...completo, visao: 'cliente', anterior: null, publico: [], plataformas: [] };
 }
