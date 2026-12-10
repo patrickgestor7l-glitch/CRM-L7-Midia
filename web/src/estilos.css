@@ -588,3 +588,20 @@ textarea.entrada { resize: vertical; min-height: 72px; }
 .lista-respostas .previa { margin: 4px 0 0; font-size: 13px; color: var(--tinta-2); white-space: pre-wrap; }
 .acoes-resposta { display: flex; gap: 6px; flex: none; }
 .variaveis { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12.5px; }
+
+/* ───────── Notificações e aplicativo ───────── */
+.opcao-check { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+.opcao-check input { width: 18px; height: 18px; margin-top: 2px; flex: none; accent-color: var(--azul); }
+.opcao-check span { display: grid; gap: 2px; font-size: 14px; }
+.opcao-check small { font-size: 12.5px; color: var(--tinta-3); }
+.bloco-instalar { display: grid; gap: 6px; padding-top: 12px; border-top: 1px solid var(--linha); }
+.bloco-instalar p { margin: 0; font-size: 13px; }
+.bloco-instalar .btn { justify-self: start; }
+.so-celular { display: none; }
+@media (max-width: 760px) { .so-celular { display: inline-flex; margin-right: auto; } }
+@media (max-width: 760px) {
+  .topo { gap: 8px; }
+  .topo h1 { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .topo .acoes { gap: 6px; flex: none; }
+  .topo .acoes .btn { padding-left: 10px; padding-right: 10px; }
+}

@@ -137,6 +137,13 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
    `{{saudacao}}` trocadas na tela (`server/compartilhado/variaveis.ts`).
    Cadastro em Configurações, só admin/supervisor. Só texto (sem arquivo).
    Migração 0009, rotas `/api/respostas-rapidas{,/:id,/:id/excluir}`.
+   **Notificações e app instalável (09/12/2026, aguardando deploy):** som (gerado
+   na hora, sem arquivo) e aviso do sistema quando chega mensagem nova (atendente:
+   só as dele ou sem dono) ou vence atividade; título da aba com o nº de não
+   respondidas. Preferência por aparelho (localStorage), no botão de sino do topo
+   (que no celular também tem "Sair da conta"). PWA: `web/public/manifest.webmanifest`,
+   ícones e `sw.js` — o service worker **não guarda cache de nada** (só instalar
+   e mostrar aviso), para nunca mostrar dado velho nem deixar dado no aparelho.
 3. C-12 — registro de eventos de conversão (ainda não iniciado).
 4. CI rodando a suíte de integração a cada commit.
 5. Mídia pela Uazapi e pela Evolution Go (hoje só pela Evolution API).

@@ -8,6 +8,7 @@ import { ModalNovoLead, ModalSimulador } from './componentes/modais.tsx';
 import { Caixa } from './telas/Caixa.tsx';
 import { Funil } from './telas/Funil.tsx';
 import { Agenda } from './telas/Agenda.tsx';
+import { ModalNotificacoes, useVigiaNovidades } from './componentes/notificacoes.tsx';
 import { ContatoDetalhe, Contatos } from './telas/Contatos.tsx';
 import { Login } from './telas/Login.tsx';
 import { Configuracoes } from './telas/Configuracoes.tsx';
@@ -70,7 +71,8 @@ export function App() {
 function Casca() {
   const { caminho } = useLocal();
   const { sessao, sair, versao } = useApoio();
-  const [modal, setModal] = useState<'lead' | 'simulador' | null>(null);
+  const [modal, setModal] = useState<'lead' | 'simulador' | 'notificacoes' | null>(null);
+  useVigiaNovidades(sessao);
   const [pendentes, setPendentes] = useState<number | null>(null);
   const [agenda, setAgenda] = useState<{ atrasadas: number; hoje: number } | null>(null);
   const [busca, setBusca] = useState('');
@@ -143,6 +145,9 @@ function Casca() {
             <input className="entrada" type="search" placeholder="Buscar contato" aria-label="Buscar contato" value={busca} onChange={(e) => setBusca(e.target.value)} />
           </form>
           <div className="acoes">
+            <button className="btn btn-icone btn-sino" title="Notificações e aplicativo" aria-label="Notificações e aplicativo" onClick={() => setModal('notificacoes')}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></svg>
+            </button>
             {sessao.simuladorDisponivel && (
               <button className="btn btn-simulado" onClick={() => setModal('simulador')}>
                 Simular<span className="rotulo-longo">mensagem</span>
@@ -160,6 +165,7 @@ function Casca() {
       </div>
       {modal === 'lead' && <ModalNovoLead fechar={() => setModal(null)} />}
       {modal === 'simulador' && <ModalSimulador fechar={() => setModal(null)} />}
+      {modal === 'notificacoes' && <ModalNotificacoes fechar={() => setModal(null)} sair={() => void sair()} />}
     </div>
   );
 }

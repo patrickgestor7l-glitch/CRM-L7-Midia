@@ -36,6 +36,8 @@ const TIPOS: Record<string, string> = {
   '.png': 'image/png',
   '.ico': 'image/x-icon',
   '.map': 'application/json',
+  '.webmanifest': 'application/manifest+json',
+  '.json': 'application/json',
 };
 
 export function criarApp(o: OpcoesApp) {

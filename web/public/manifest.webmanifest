@@ -1,0 +1,16 @@
+{
+  "name": "CRM L7",
+  "short_name": "CRM L7",
+  "description": "Atendimento e vendas pelo WhatsApp",
+  "lang": "pt-BR",
+  "start_url": "/caixa",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0F1B2D",
+  "theme_color": "#0F1B2D",
+  "icons": [
+    { "src": "/icone-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icone-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icone-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
