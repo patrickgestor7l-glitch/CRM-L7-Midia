@@ -357,6 +357,25 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
       c.url.searchParams.get('etiqueta') ? uuid.parse(c.url.searchParams.get('etiqueta')) : null)),
   }));
 
+  // Nova conversa com qualquer número, inclusive quem nunca mandou mensagem.
+  // Telefone que já é contato reaproveita o contato (e a conversa, se houver).
+  r.post('/api/conversas/nova', async (c) => {
+    const ctx = ctxDe(c);
+    const d = z.object({
+      telefone: z.string().min(1, 'Informe o telefone.').max(40),
+      nome: z.string().trim().max(200).optional(),
+    }).strict().parse(c.corpo);
+    const tel = exigirTelefone(d.telefone);
+    return {
+      status: 201,
+      corpo: await comTenant(ctx, async (db) => {
+        const existente = await db.query<{ id: string }>('SELECT id FROM contato WHERE telefone_e164 = $1', [tel]);
+        const contatoId = existente.rows[0]?.id ?? (await criarContato(db, { nome: d.nome || null, telefone: tel })).id;
+        return { contatoId, conversaId: await abrirConversaDoContato(db, contatoId, ctx.usuarioId ?? null), contatoNovo: !existente.rows[0] };
+      }),
+    };
+  });
+
   r.post('/api/contatos', async (c) => {
     const d = z.object({ ...camposContato, telefone: z.string().min(1, 'Informe o telefone.').max(40) }).strict().parse(c.corpo);
     return { status: 201, corpo: await comTenant(ctxDe(c), (db) => criarContato(db, d)) };
@@ -412,7 +431,7 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
   }, { maxBytes: 8 * 1024 * 1024 });
 
   r.post('/api/contatos/:id/conversa', async (c) => ({
-    corpo: { conversaId: await comTenant(ctxDe(c), (db) => abrirConversaDoContato(db, id(c))) },
+    corpo: { conversaId: await comTenant(ctxDe(c), (db) => abrirConversaDoContato(db, id(c), ctxDe(c).usuarioId ?? null)) },
   }));
 
   // ───────────────────────── Atividades (próxima ação) ─────────────────────────
@@ -728,7 +747,7 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
       status: 201,
       corpo: await comTenant(ctx, async (db) => {
         const contato = await criarContato(db, { nome: d.nome, telefone: d.telefone, email: d.email ?? null, origem: 'lead_manual' });
-        const conversaId = await abrirConversaDoContato(db, contato.id);
+        const conversaId = await abrirConversaDoContato(db, contato.id, ctx.usuarioId ?? null);
         const op = await criarOportunidade(db, {
           contatoId: contato.id,
           conversaId,

@@ -7,7 +7,7 @@ import { useCarga } from '../lib/dados.ts';
 import { dinheiro, horaMensagem, nomeOuTelefone, tamanhoArquivo, telefone, tempoRelativo } from '../lib/formato.ts';
 import { definirParametro, useLocal } from '../lib/navegacao.ts';
 import {
-  Avatar, Campo, CampoDinheiro, Carregando, EstadoSalvar, Falha, SeloSimulado, SeloStatus, useAviso, Vazio,
+  Avatar, Campo, CampoDinheiro, Carregando, EstadoSalvar, Falha, Modal, SeloSimulado, SeloStatus, useAviso, Vazio,
 } from '../componentes/base.tsx';
 import { useApoio } from '../componentes/contexto.tsx';
 import {
@@ -35,6 +35,7 @@ export function Caixa() {
   const [termo, setTermo] = useState(params.get('busca') ?? '');
   const [termoAtivo, setTermoAtivo] = useState(termo);
   const [painelAberto, setPainelAberto] = useState(false);
+  const [novaConversa, setNovaConversa] = useState(false);
 
   useEffect(() => {
     const t = setTimeout(() => setTermoAtivo(termo), 250);
@@ -62,7 +63,12 @@ export function Caixa() {
         <div className="busca">
           <input className="entrada" type="search" placeholder="Buscar por nome ou telefone" aria-label="Buscar conversa"
             value={termo} onChange={(e) => setTermo(e.target.value)} />
+          <button type="button" className="btn btn-pequeno btn-nova-conversa" title="Mandar mensagem para um número" onClick={() => setNovaConversa(true)}>
+            + Nova
+          </button>
         </div>
+        {novaConversa && <ModalNovaConversa fechar={() => setNovaConversa(false)}
+          aoAbrir={(id) => { setNovaConversa(false); definirParametro('c', id); void lista.recarregar({ silencioso: true }); }} />}
         <div className="itens">
           {lista.carregando && !lista.dados && <Carregando linhas={6} />}
           {lista.erro && !lista.dados && <Falha erro={lista.erro} tentar={() => lista.recarregar()} />}
@@ -691,5 +697,49 @@ function PainelLead({ cv, aoMudar }: { cv: ConversaDetalheDTO; aoMudar: () => vo
       {gaveta && op && <GavetaOportunidade id={op.id} fechar={() => setGaveta(false)} aoMudar={(o) => { setOp(o); aoMudar(); }} />}
       {novaOp && <ModalNovaOportunidade contato={contato} fechar={() => setNovaOp(false)} aoCriar={(o) => { setOp(o); aoMudar(); }} />}
     </>
+  );
+}
+
+/** Conversa com qualquer número — inclusive quem nunca mandou mensagem. */
+function ModalNovaConversa({ fechar, aoAbrir }: { fechar: () => void; aoAbrir: (conversaId: string) => void }) {
+  const [tel, setTel] = useState('');
+  const [nome, setNome] = useState('');
+  const [erro, setErro] = useState<string | null>(null);
+  const [enviando, setEnviando] = useState(false);
+
+  async function abrir(e: FormEvent) {
+    e.preventDefault();
+    setEnviando(true);
+    setErro(null);
+    try {
+      const r = await api.post<{ conversaId: string }>('/api/conversas/nova', { telefone: tel, ...(nome.trim() ? { nome: nome.trim() } : {}) });
+      aoAbrir(r.conversaId);
+    } catch (err) {
+      setErro(err instanceof ErroApi ? err.message : 'Não foi possível abrir a conversa.');
+      setEnviando(false);
+    }
+  }
+
+  return (
+    <Modal titulo="Nova conversa" fechar={fechar}>
+      <form onSubmit={abrir}>
+        <Campo id="nc-tel" rotulo="Telefone (com DDD)">
+          <input id="nc-tel" className="entrada num" inputMode="tel" required autoFocus placeholder="(31) 98888-7777"
+            value={tel} onChange={(e) => setTel(e.target.value)} />
+        </Campo>
+        <Campo id="nc-nome" rotulo="Nome (opcional)" dica="Se o número já é um contato, abre a conversa dele.">
+          <input id="nc-nome" className="entrada" maxLength={200} value={nome} onChange={(e) => setNome(e.target.value)} />
+        </Campo>
+        <p className="mudo" style={{ fontSize: 13, margin: '0 0 12px' }}>
+          Com o WhatsApp conectado, a mensagem sai de verdade pelo seu número. Para não arriscar um bloqueio do WhatsApp,
+          prefira falar com quem conhece a empresa ou pediu contato.
+        </p>
+        {erro && <div className="alerta alerta-erro" role="alert">{erro}</div>}
+        <div className="rodape-modal">
+          <button type="button" className="btn" onClick={fechar}>Cancelar</button>
+          <button type="submit" className="btn btn-primario" disabled={enviando || !tel.trim()}>{enviando ? 'Abrindo…' : 'Abrir conversa'}</button>
+        </div>
+      </form>
+    </Modal>
   );
 }

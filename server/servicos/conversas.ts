@@ -326,26 +326,52 @@ export async function obterInstanciaSimulador(c: Cliente): Promise<string> {
 /** JID a partir do E.164 — formato documentado `5511999999999@s.whatsapp.net`. */
 export const jidDeTelefone = (e164: string) => `${e164.replace(/^\+/, '')}@s.whatsapp.net`;
 
-/** Abre (ou reabre) a conversa do contato no canal simulado. */
-export async function abrirConversaDoContato(c: Cliente, contatoId: string): Promise<string> {
+/**
+ * Abre (ou reabre) a conversa do contato — inclusive com quem nunca mandou
+ * mensagem. Com um número de WhatsApp conectado, a conversa nasce nele e o
+ * envio é real; sem número conectado, fica no canal simulado, como antes.
+ * Quem inicia a conversa vira o responsável, se ela ainda não tiver um.
+ */
+export async function abrirConversaDoContato(c: Cliente, contatoId: string, usuarioId: string | null = null): Promise<string> {
   const ct = await c.query<{ telefone_e164: string }>('SELECT telefone_e164 FROM contato WHERE id = $1', [contatoId]);
   if (!ct.rows[0]) throw naoEncontrado('Contato não encontrado.');
+  const jid = jidDeTelefone(ct.rows[0].telefone_e164);
 
-  const existente = await c.query<{ id: string }>(
-    'SELECT id FROM conversa WHERE contato_id = $1 ORDER BY ultima_mensagem_em DESC NULLS LAST LIMIT 1',
-    [contatoId],
-  );
-  let conversaId = existente.rows[0]?.id;
+  const real = (await c.query<{ id: string }>(
+    `SELECT id FROM instancia_whatsapp
+      WHERE provedor <> 'simulador' AND estado = 'ativa' AND status_conexao = 'conectado'
+      ORDER BY atualizado_em DESC LIMIT 1`)).rows[0]?.id ?? null;
+  const existentes = (await c.query<{ id: string; instancia_id: string; provedor: string }>(
+    `SELECT cv.id, cv.instancia_id, i.provedor FROM conversa cv JOIN instancia_whatsapp i ON i.id = cv.instancia_id
+      WHERE cv.contato_id = $1 ORDER BY cv.ultima_mensagem_em DESC NULLS LAST`,
+    [contatoId])).rows;
+
+  let conversaId: string | undefined;
+  if (real) {
+    conversaId = existentes.find((e) => e.instancia_id === real)?.id;
+    const simulada = existentes.find((e) => e.provedor === 'simulador');
+    if (!conversaId && simulada) {
+      // A conversa de teste passa para o número real. As mensagens antigas
+      // continuam marcadas como simuladas (trava de honestidade intacta).
+      await c.query('UPDATE conversa SET instancia_id = $1, provedor_chat_id = $2 WHERE id = $3', [real, jid, simulada.id]);
+      conversaId = simulada.id;
+    }
+  } else {
+    conversaId = existentes[0]?.id;
+  }
   if (!conversaId) {
-    const instancia = await obterInstanciaSimulador(c);
+    const instancia = real ?? await obterInstanciaSimulador(c);
     const r = await c.query<{ id: string }>(
       `INSERT INTO conversa (empresa_id, contato_id, instancia_id, provedor_chat_id)
        VALUES (tenant_atual(), $1, $2, $3)
        ON CONFLICT (empresa_id, instancia_id, provedor_chat_id) DO UPDATE SET status_conversa = 'aberta'
        RETURNING id`,
-      [contatoId, instancia, jidDeTelefone(ct.rows[0].telefone_e164)],
+      [contatoId, instancia, jid],
     );
     conversaId = r.rows[0]!.id;
+  }
+  if (usuarioId) {
+    await c.query('UPDATE conversa SET responsavel_id = $1 WHERE id = $2 AND responsavel_id IS NULL', [usuarioId, conversaId]);
   }
   await c.query(
     'UPDATE oportunidade SET conversa_id = $1 WHERE contato_id = $2 AND conversa_id IS NULL',

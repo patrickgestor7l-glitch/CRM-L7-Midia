@@ -201,7 +201,9 @@ textarea.entrada { resize: vertical; min-height: 72px; }
 .abas button:hover { color: var(--tinta-2); }
 .abas button[aria-selected='true'] { color: var(--azul-forte); border-bottom-color: var(--azul); }
 .abas .n { margin-left: 4px; font-weight: 700; }
-.lista-conversas .busca { padding: 11px 12px; border-bottom: 1px solid var(--linha); }
+.lista-conversas .busca { padding: 11px 12px; border-bottom: 1px solid var(--linha); display: flex; gap: 8px; }
+.lista-conversas .busca .entrada { flex: 1; min-width: 0; }
+.btn-nova-conversa { flex: none; white-space: nowrap; }
 .itens { overflow: auto; flex: 1; }
 .item-conversa {
   display: grid; grid-template-columns: auto 1fr auto; gap: 2px 8px; width: 100%;

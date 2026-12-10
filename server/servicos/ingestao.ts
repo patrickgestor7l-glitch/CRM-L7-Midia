@@ -101,6 +101,20 @@ export async function ingerirEvento(
   );
   const contatoId = contato.rows[0]!.id;
 
+  // Conversa iniciada pelo CRM guarda o JID montado a partir do telefone; o
+  // WhatsApp pode responder com outro (celular antigo sem o nono dígito). O
+  // contato já converge pelo telefone normalizado — a conversa também precisa:
+  // a do mesmo contato neste número passa a usar o JID real.
+  const mesmoContato = await c.query<{ id: string }>(
+    `SELECT id FROM conversa cv
+      WHERE cv.contato_id = $1 AND cv.instancia_id = $2 AND cv.provedor_chat_id <> $3
+        AND NOT EXISTS (SELECT 1 FROM conversa o WHERE o.instancia_id = $2 AND o.provedor_chat_id = $3)
+      ORDER BY cv.ultima_mensagem_em DESC NULLS LAST LIMIT 1`,
+    [contatoId, o.instanciaId, m.chatId],
+  );
+  if (mesmoContato.rows[0]) {
+    await c.query('UPDATE conversa SET provedor_chat_id = $1 WHERE id = $2', [m.chatId, mesmoContato.rows[0].id]);
+  }
   const conversa = await c.query<{ id: string; nova: boolean }>(
     `INSERT INTO conversa (empresa_id, contato_id, instancia_id, provedor_chat_id)
      VALUES (tenant_atual(), $1, $2, $3)
