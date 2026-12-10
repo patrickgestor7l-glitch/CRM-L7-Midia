@@ -82,7 +82,7 @@ try {
   await passo('entrar com e-mail e senha', page, async () => {
     await page.goto(BASE);
     await page.getByLabel('E-mail').fill('patricia@aurora.demo');
-    await page.getByLabel('Senha').fill('demo1234');
+    await page.getByLabel('Senha', { exact: true }).fill('demo1234');
     await page.getByRole('button', { name: 'Entrar', exact: true }).click();
     await page.getByRole('heading', { name: 'Caixa de entrada' }).waitFor();
     await page.getByText('Clínica Aurora Estética').waitFor();

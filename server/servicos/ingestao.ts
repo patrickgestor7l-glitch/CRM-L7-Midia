@@ -8,6 +8,7 @@
  * memória pelo Postgres. A idempotência que lá era uma busca no Map aqui é a
  * constraint UNIQUE (empresa_id, provedor_id) do banco.
  */
+import { aoReceberMensagem } from './automacoes.ts';
 import type { Cliente } from '../db/conexao.ts';
 import { extrairAtribuicao } from '../integracao/uazapi/attribution.ts';
 import { normalizarAtualizacaoStatus, normalizarMensagem, sanitizarPayload } from '../integracao/uazapi/normalize.ts';
@@ -222,6 +223,12 @@ export async function ingerirEvento(
   );
   if (oportunidadeId) {
     await c.query('UPDATE oportunidade SET ultima_interacao_em = now() WHERE id = $1', [oportunidadeId]);
+  }
+
+  if (!m.fromMe) {
+    await aoReceberMensagem(c, {
+      mensagemId: ins.rows[0].id, contatoId, conversaId, texto: m.texto, recebidaEm: m.timestampProvedor ? new Date(m.timestampProvedor) : new Date(),
+    });
   }
 
   if (conversaNova && !m.fromMe) {

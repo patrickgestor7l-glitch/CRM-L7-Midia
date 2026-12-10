@@ -23,6 +23,8 @@ import { SecaoDistribuicao } from '../componentes/distribuicao.tsx';
 import { SecaoCampanhas } from '../componentes/programados.tsx';
 import { SecaoMeta, SecaoRegrasMeta } from '../componentes/meta.tsx';
 import { SecaoEquipe } from '../componentes/equipe.tsx';
+import { SecaoAnunciosMeta, SecaoAparencia } from '../componentes/aparencia.tsx';
+import { SecaoGoogleAgenda } from '../componentes/google-agenda.tsx';
 
 type StatusTela =
   | { tipo: 'carregando' }
@@ -277,6 +279,9 @@ export function Configuracoes() {
       {sessao.usuario.papel === 'admin' && <SecaoEquipe />}
       <SecaoDistribuicao />
       <SecaoCampanhas />
+      <SecaoAparencia />
+      <SecaoGoogleAgenda />
+      {ehAdmin && <div id="anuncios"><SecaoAnunciosMeta /></div>}
       <SecaoMeta />
       <SecaoRegrasMeta />
       <SecaoRespostasRapidas />

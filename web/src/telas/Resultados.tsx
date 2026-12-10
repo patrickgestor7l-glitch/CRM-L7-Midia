@@ -10,10 +10,10 @@ import { definirParametro, useLocal } from '../lib/navegacao.ts';
 import { Carregando, Falha } from '../componentes/base.tsx';
 import { useApoio } from '../componentes/contexto.tsx';
 
-type Preset = '7' | '30' | 'mes' | 'mes_passado' | 'personalizado';
+export type Preset = '7' | '30' | 'mes' | 'mes_passado' | 'personalizado';
 
 const iso = (d: Date) => d.toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
-function intervalo(p: Preset): [string, string] {
+export function intervalo(p: Preset): [string, string] {
   const hoje = new Date(`${iso(new Date())}T12:00:00`);
   const menos = (n: number) => { const d = new Date(hoje); d.setDate(d.getDate() - n); return iso(d); };
   if (p === '7') return [menos(6), iso(hoje)];
@@ -24,7 +24,7 @@ function intervalo(p: Preset): [string, string] {
   return [menos(29), iso(hoje)];
 }
 
-const PRESETS: { valor: Preset; rotulo: string }[] = [
+export const PRESETS: { valor: Preset; rotulo: string }[] = [
   { valor: '7', rotulo: '7 dias' }, { valor: '30', rotulo: '30 dias' }, { valor: 'mes', rotulo: 'Este mês' },
   { valor: 'mes_passado', rotulo: 'Mês passado' }, { valor: 'personalizado', rotulo: 'Escolher datas' },
 ];
@@ -35,7 +35,7 @@ function tempo(min: number | null): string {
   if (min < 60 * 24) return `${Math.floor(min / 60)} h ${min % 60 ? `${min % 60} min` : ''}`.trim();
   return `${Math.round(min / 60 / 24)} dia(s)`;
 }
-const dataCurta = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+export const dataCurta = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
 
 export function Resultados() {
   const { busca } = useLocal();

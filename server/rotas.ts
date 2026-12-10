@@ -7,12 +7,14 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { Papel, PermissoesDTO, SessaoDTO } from './compartilhado/tipos.ts';
 import { comTenant, type ContextoTenant } from './db/conexao.ts';
-import { ErroHttp, Roteador, type Ctx } from './http/roteador.ts';
+import { ErroHttp, Roteador, type Ctx, type Resposta } from './http/roteador.ts';
 import {
   autenticar, COOKIE_AGENCIA, cookieAgencia, cookieAgenciaExpirado, cookieExpirado, cookieSessao, cookieSessaoSuporte,
   ehOperador, encerrarSessao, hashToken, iniciarSessaoSuporte, sessaoDeSuporte, validarSessao,
 } from './auth/sessao.ts';
-import { bloquearCliente, criarCliente, listarClientes } from './servicos/plataforma.ts';
+import { bloquearCliente, criarCliente, excluirCliente, listarClientes } from './servicos/plataforma.ts';
+import { logoDaEmpresa, MIMES_LOGO, obterMarca, salvarMarca } from './servicos/marca.ts';
+import { excluirIntegracaoAnuncios, obterIntegracaoAnuncios, painelAnuncios, salvarIntegracaoAnuncios } from './servicos/anuncios-meta.ts';
 import { atualizarMembro, criarMembro, definirSenha, listarAcessosSuporte, listarEquipe } from './servicos/equipe.ts';
 import { RateLimiter } from './integracao/uazapi/webhook-auth.ts';
 import {
@@ -51,6 +53,12 @@ import {
 } from './servicos/midia.ts';
 import type { AnexoEnvio } from './servicos/conversas.ts';
 import { resultados } from './servicos/resultados.ts';
+import {
+  concluirConexao, desconectar as desconectarGoogle, exigirGoogle, iniciarConexao, statusGoogleAgenda, type ConfigGoogle,
+} from './servicos/google-agenda.ts';
+import {
+  atualizarAutomacao, corpoAutomacao, criarAutomacao, excluirAutomacao, ligarAutomacao, listarAutomacoes, listarExecucoes,
+} from './servicos/automacoes.ts';
 import {
   agendarMensagem, cancelarAgendada, cancelarCampanha, criarCampanha, listarAgendadas, listarCampanhas, MAX_DESTINATARIOS,
 } from './servicos/programados.ts';
@@ -106,6 +114,8 @@ export interface OpcoesRotas {
   provedorPadrao?: Provedor;
   /** Endereço da Graph API do Meta (trocável nos testes). */
   meta?: ConfigMeta;
+  /** Google Agenda (OAuth). null/ausente = função escondida. */
+  google?: ConfigGoogle | null;
   /** Só para testes: substitui o download da foto de perfil (servidores do WhatsApp). */
   buscarFoto?: (url: string) => Promise<Buffer | null>;
 }
@@ -166,14 +176,14 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
   // ───────────────────────── Sessão ─────────────────────────
 
   r.post('/api/sessao', async (c) => {
-    const d = z.object({ email: z.string().email().max(200), senha: z.string().min(1).max(200) }).parse(c.corpo);
+    const d = z.object({ email: z.string().email().max(200), senha: z.string().min(1).max(200), lembrar: z.boolean().optional() }).parse(c.corpo);
     const ip = c.req.socket.remoteAddress ?? 'desconhecido';
     if (!limiteLogin.permitir(`${ip}|${d.email.toLowerCase()}`)) {
       throw new ErroHttp(429, 'muitas_tentativas', 'Muitas tentativas de login. Aguarde um minuto.');
     }
     const s = await autenticar(d.email, d.senha);
     if (!s) throw new ErroHttp(401, 'credenciais_invalidas', 'E-mail ou senha incorretos.');
-    return { status: 204, headers: { 'Set-Cookie': cookieSessao(s.token, o.cookieSeguro) } };
+    return { status: 204, headers: { 'Set-Cookie': cookieSessao(s.token, o.cookieSeguro, d.lembrar ?? true) } };
   }, { publica: true });
 
   r.post('/api/sessao/encerrar', async (c) => {
@@ -204,6 +214,7 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
           operador: false,
           suporte: null,
           acessoAgencia: null,
+          marca: await obterMarca(db),
         };
         const a = await db.query<{ iniciado_em: Date; operador_nome: string }>(
           `SELECT iniciado_em, operador_nome FROM acesso_suporte
@@ -238,6 +249,76 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
     const d = z.object({ bloquear: z.boolean() }).parse(c.corpo);
     await bloquearCliente(ctxDe(c).usuarioId!, id(c), d.bloquear);
     return { status: 204 };
+  });
+
+  r.post('/api/plataforma/clientes/:id/excluir', async (c) => {
+    const d = z.object({ confirmacao: z.string().max(200) }).parse(c.corpo);
+    await excluirCliente(ctxDe(c).usuarioId!, id(c), d.confirmacao);
+    return { status: 204 };
+  });
+
+  // ───────────────────────── Marca do cliente ─────────────────────────
+
+  r.get('/api/marca/logo', async (c): Promise<Resposta> => {
+    const logo = await comTenant(ctxDe(c), logoDaEmpresa);
+    if (!logo) return { status: 404, binario: Buffer.alloc(0), headers: { 'Content-Type': 'image/png', 'Cache-Control': 'private, max-age=300' } };
+    return {
+      status: 200, binario: logo.dados,
+      headers: {
+        'Content-Type': logo.mime, 'Cache-Control': 'private, max-age=31536000, immutable',
+        'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'",
+      },
+    };
+  });
+
+  r.post('/api/marca', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'mudar a aparência do CRM');
+    const texto = z.string().trim().max(60).nullable().optional().transform((v) => v || null);
+    const d = z.object({
+      nome: texto,
+      subtitulo: texto,
+      cor: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Cor inválida.').nullable().optional().transform((v) => v ?? null),
+      logo: z.object({ base64: z.string().max(420_000), mime: z.enum(MIMES_LOGO) }).nullable().optional(),
+    }).parse(c.corpo);
+    return { corpo: await comTenant(ctx, (db) => salvarMarca(db, d)) };
+  }, { maxBytes: 600 * 1024 });
+
+  // ───────────────────────── Anúncios do Meta (painel) ─────────────────────────
+
+  r.get('/api/integracoes/meta-anuncios', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'ver a conexão com os anúncios do Meta');
+    return { corpo: await comTenant(ctx, (db) => obterIntegracaoAnuncios(db, Boolean(o.chaveMestra))) };
+  });
+
+  r.post('/api/integracoes/meta-anuncios', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'conectar os anúncios do Meta');
+    if (!o.chaveMestra) throw new ErroHttp(503, 'sem_chave', 'O servidor está sem a chave de criptografia (MASTER_KEY_BASE64). Fale com o suporte.');
+    const d = z.object({
+      conta: z.string().trim().min(5).max(300),
+      token: z.string().trim().min(20).max(1000).nullable().optional().transform((v) => v || null),
+      usarTokenVendas: z.boolean().default(false),
+    }).parse(c.corpo);
+    await comTenant(ctx, (db) => salvarIntegracaoAnuncios(db, d, ctx.usuarioId!, o.chaveMestra!));
+    return { corpo: await comTenant(ctx, (db) => obterIntegracaoAnuncios(db, true)) };
+  });
+
+  r.post('/api/integracoes/meta-anuncios/excluir', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'desconectar os anúncios do Meta');
+    await comTenant(ctx, excluirIntegracaoAnuncios);
+    return { status: 204 };
+  });
+
+  r.get('/api/anuncios', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'ver o painel de anúncios');
+    const data = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+    const de = data.parse(c.url.searchParams.get('de'));
+    const ate = data.parse(c.url.searchParams.get('ate'));
+    return { corpo: await comTenant(ctx, (db) => painelAnuncios(db, de, ate, o.chaveMestra ?? null, o.meta ?? META_PADRAO, ctx.empresaId!)) };
   });
 
   r.post('/api/plataforma/clientes/:id/acessar', async (c) => {
@@ -737,6 +818,82 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
   });
 
   // Painel de resultados: tem valores financeiros, então só administração/supervisão (F-05).
+  // ───────────────────────── Google Agenda (cada pessoa, a própria conta) ─────────────────────────
+
+  r.get('/api/google-agenda', async (c) => {
+    const ctx = ctxDe(c);
+    return { corpo: await comTenant(ctx, (db) => statusGoogleAgenda(db, ctx.usuarioId!, o.google ?? null)) };
+  });
+  r.post('/api/google-agenda/conectar', async (c) => {
+    const ctx = ctxDe(c);
+    const { cfg } = exigirGoogle(o.google, o.chaveMestra);
+    return { corpo: { url: await comTenant(ctx, (db) => iniciarConexao(db, ctx.usuarioId!, cfg)) } };
+  });
+  r.post('/api/google-agenda/desconectar', async (c) => {
+    const ctx = ctxDe(c);
+    await comTenant(ctx, (db) => desconectarGoogle(db, ctx.usuarioId!, o.google ?? null, o.chaveMestra ?? null));
+    return { status: 204 };
+  });
+  // Volta do Google. Chega sem cookie (SameSite=Strict): quem conectou vem do
+  // código de uso único. Responde com uma página que leva de volta ao CRM —
+  // essa navegação nasce no próprio CRM, então o cookie volta a valer.
+  r.get('/api/google-agenda/retorno', async (c): Promise<Resposta> => {
+    const q = c.url.searchParams;
+    let resultado: string = 'falhou';
+    if (o.google && o.chaveMestra) {
+      resultado = await concluirConexao({ code: q.get('code'), state: q.get('state'), error: q.get('error') }, o.google, o.chaveMestra);
+    }
+    const destino = `/configuracoes?google=${resultado}#google-agenda`;
+    const html = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${destino}">`
+      + `<title>Google Agenda</title></head><body style="font-family:system-ui;padding:32px">`
+      + `<p>Voltando ao CRM… <a href="${destino}">Clique aqui se não voltar sozinho.</a></p></body></html>`;
+    return {
+      status: 200, binario: Buffer.from(html, 'utf8'),
+      headers: {
+        'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer',
+        // Sem "sandbox": página sandbox tem origem opaca e a volta seria tratada como vinda de fora (sem cookie).
+        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'",
+      },
+    };
+  }, { publica: true });
+
+  // ───────────────────────── Automações de mensagem ─────────────────────────
+
+  r.get('/api/automacoes', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'ver as automações');
+    return { corpo: await comTenant(ctx, listarAutomacoes) };
+  });
+  r.post('/api/automacoes', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'criar automações');
+    const d = corpoAutomacao.parse(c.corpo);
+    return { status: 201, corpo: await comTenant(ctx, (db) => criarAutomacao(db, d, ctx.usuarioId!)) };
+  });
+  r.patch('/api/automacoes/:id', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'editar automações');
+    const d = corpoAutomacao.parse(c.corpo);
+    return { corpo: await comTenant(ctx, (db) => atualizarAutomacao(db, id(c), d)) };
+  });
+  r.post('/api/automacoes/:id/ligar', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'ligar ou desligar automações');
+    const d = z.object({ ativa: z.boolean() }).parse(c.corpo);
+    return { corpo: await comTenant(ctx, (db) => ligarAutomacao(db, id(c), d.ativa)) };
+  });
+  r.post('/api/automacoes/:id/excluir', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'apagar automações');
+    await comTenant(ctx, (db) => excluirAutomacao(db, id(c)));
+    return { status: 204 };
+  });
+  r.get('/api/automacoes/:id/execucoes', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'ver as automações');
+    return { corpo: await comTenant(ctx, (db) => listarExecucoes(db, id(c))) };
+  });
+
   r.get('/api/resultados', async (c) => {
     const ctx = ctxDe(c);
     exigirAdmin(await obterPapel(ctx), 'ver o painel de resultados');

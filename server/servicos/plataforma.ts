@@ -54,3 +54,11 @@ export async function bloquearCliente(operadorId: string, empresaId: string, blo
 }
 
 export { emailJaUsado };
+
+/**
+ * Apaga um cliente e todos os dados dele (decisão do Patrick, 10/12/2026).
+ * O banco exige que o cliente esteja bloqueado e que o nome digitado confira.
+ */
+export async function excluirCliente(operadorId: string, empresaId: string, confirmacao: string): Promise<void> {
+  await semTenant((c) => c.query('SELECT plataforma_excluir_empresa($1, $2, $3)', [operadorId, empresaId, confirmacao]));
+}

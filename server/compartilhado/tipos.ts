@@ -44,6 +44,63 @@ export interface SessaoDTO {
   suporte: { iniciadoEm: string; expiraEm: string } | null;
   /** A agência está acessando o CRM desta empresa agora (aviso para o cliente). */
   acessoAgencia: { desde: string; nome: string } | null;
+  /** Marca do cliente (nome exibido, cor, logo). Campos nulos = padrão L7. */
+  marca: MarcaDTO;
+}
+
+export interface MarcaDTO {
+  nome: string | null;
+  subtitulo: string | null;
+  /** Cor principal "#RRGGBB". */
+  cor: string | null;
+  /** Muda quando o logo muda (para o navegador buscar de novo). Null = sem logo. */
+  logoVersao: string | null;
+}
+
+export interface IntegracaoAnunciosDTO {
+  configurada: boolean;
+  contaId: string | null;
+  /** Usa o mesmo token da integração "Avisar vendas ao Meta". */
+  tokenDaIntegracaoVendas: boolean;
+  /** Há integração de vendas com token para reaproveitar. */
+  podeUsarTokenVendas: boolean;
+  chaveDisponivel: boolean;
+  atualizadoEm: string | null;
+}
+
+export interface MetricasAnuncioDTO {
+  investimentoCents: number;
+  impressoes: number;
+  alcance: number;
+  frequencia: number | null;
+  cliquesLink: number;
+  ctrPct: number | null;
+  cpcCents: number | null;
+  cpmCents: number | null;
+  conversas: number;
+  leadsMeta: number;
+  comprasMeta: number;
+  valorComprasMetaCents: number;
+}
+
+export interface AnunciosMetaDTO {
+  de: string;
+  ate: string;
+  conta: { id: string; nome: string; moeda: string };
+  atual: MetricasAnuncioDTO;
+  anterior: MetricasAnuncioDTO;
+  /** Do lado do CRM, no mesmo período. */
+  crm: {
+    leadsAnuncio: number;
+    leadsTotal: number;
+    vendasAnuncio: number;
+    receitaAnuncioCents: number;
+  };
+  porDia: { dia: string; investimentoCents: number; conversas: number; cliquesLink: number }[];
+  campanhas: (MetricasAnuncioDTO & { id: string; nome: string; status: string | null })[];
+  publico: { idade: string; genero: 'masculino' | 'feminino' | 'outro'; investimentoCents: number; resultados: number }[];
+  plataformas: { plataforma: string; investimentoCents: number; resultados: number }[];
+  atualizadoEm: string;
 }
 
 export interface ClienteAgenciaDTO {

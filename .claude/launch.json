@@ -4,7 +4,19 @@
     {
       "name": "crm-demo",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "demo"],
+      "runtimeArgs": [
+        "run",
+        "demo"
+      ],
+      "port": 3000
+    },
+    {
+      "name": "crm-demo-reset",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "demo:reset"
+      ],
       "port": 3000
     }
   ]

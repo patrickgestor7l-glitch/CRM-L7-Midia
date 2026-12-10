@@ -14,6 +14,10 @@ import { ContatoDetalhe, Contatos } from './telas/Contatos.tsx';
 import { Login } from './telas/Login.tsx';
 import { Configuracoes } from './telas/Configuracoes.tsx';
 import { Clientes } from './telas/Clientes.tsx';
+import { Anuncios } from './telas/Anuncios.tsx';
+import { Automacoes } from './telas/Automacoes.tsx';
+import { aplicarCorMarca, BotaoTema, EVENTO_MARCA } from './componentes/aparencia.tsx';
+import type { MarcaDTO } from '../../server/compartilhado/tipos.ts';
 
 type Estado =
   | { tipo: 'carregando' }
@@ -78,6 +82,17 @@ function Casca() {
   const [pendentes, setPendentes] = useState<number | null>(null);
   const [agenda, setAgenda] = useState<{ atrasadas: number; hoje: number } | null>(null);
   const [busca, setBusca] = useState('');
+  const [marca, setMarca] = useState<MarcaDTO>(sessao.marca);
+
+  useEffect(() => {
+    aplicarCorMarca(marca.cor);
+    document.title = marca.nome ? `${marca.nome} · CRM` : 'CRM L7';
+  }, [marca]);
+  useEffect(() => {
+    const ouvir = (e: Event) => setMarca((e as CustomEvent<MarcaDTO>).detail);
+    window.addEventListener(EVENTO_MARCA, ouvir);
+    return () => { window.removeEventListener(EVENTO_MARCA, ouvir); aplicarCorMarca(null); };
+  }, []);
 
   useEffect(() => {
     const ler = () => api.get<{ contadores: { nao_respondidas: number } }>('/api/conversas?aba=nao_respondidas')
@@ -97,6 +112,8 @@ function Casca() {
   if (caminho.startsWith('/funil')) { titulo = 'Funil de vendas'; tela = <Funil />; }
   else if (caminho.startsWith('/agenda')) { titulo = 'Agenda'; tela = <Agenda />; }
   else if (caminho.startsWith('/resultados') && sessao.permissoes.gerenciarConfig) { titulo = 'Resultados'; tela = <Resultados />; }
+  else if (caminho.startsWith('/automacoes') && sessao.permissoes.gerenciarConfig) { titulo = 'Automações'; tela = <Automacoes />; }
+  else if (caminho.startsWith('/anuncios') && sessao.permissoes.gerenciarConfig) { titulo = 'Anúncios do Meta'; tela = <Anuncios />; }
   else if (contato) { titulo = 'Contato'; tela = <ContatoDetalhe key={contato[1]} id={contato[1]!} />; }
   else if (caminho.startsWith('/contatos')) { titulo = 'Contatos'; tela = <Contatos />; }
   else if (caminho.startsWith('/configuracoes')) { titulo = 'Configurações'; tela = <Configuracoes />; }
@@ -117,18 +134,24 @@ function Casca() {
     <div className="app">
       <aside className="lateral">
         <div className="marca">
-          <svg width="34" height="34" viewBox="0 0 32 32" aria-hidden="true">
-            <defs>
-              <linearGradient id="marca-l7" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0" stopColor="#2563EB" />
-                <stop offset="1" stopColor="#6938EF" />
-              </linearGradient>
-            </defs>
-            <rect width="32" height="32" rx="9" fill="url(#marca-l7)" />
-            <path d="M10 9v14h6" stroke="#fff" strokeWidth="2.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-            <path d="M17 9h6l-4 14" stroke="#BFD4FF" strokeWidth="2.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-          <span className="marca-nome">CRM L7<small>Mídia e Performance</small></span>
+          {marca.logoVersao ? (
+            <img className="logo-marca" src={`/api/marca/logo?v=${marca.logoVersao}`} alt="" />
+          ) : marca.nome ? (
+            <span className="logo-letra">{marca.nome.slice(0, 1).toUpperCase()}</span>
+          ) : (
+            <svg width="34" height="34" viewBox="0 0 32 32" aria-hidden="true">
+              <defs>
+                <linearGradient id="marca-l7" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0" stopColor="#2563EB" />
+                  <stop offset="1" stopColor="#6938EF" />
+                </linearGradient>
+              </defs>
+              <rect width="32" height="32" rx="9" fill="url(#marca-l7)" />
+              <path d="M10 9v14h6" stroke="#fff" strokeWidth="2.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+              <path d="M17 9h6l-4 14" stroke="#BFD4FF" strokeWidth="2.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          )}
+          <span className="marca-nome">{marca.nome ?? (marca.logoVersao ? sessao.empresa.nome : 'CRM L7')}<small>{marca.subtitulo ?? (marca.nome || marca.logoVersao ? 'CRM' : 'Mídia e Performance')}</small></span>
         </div>
         <nav className="nav" aria-label="Principal">
           {link('/caixa', <IconeCaixa />, <>Caixa<span className="nav-resto"> de entrada</span></>, pendentes ? <span className="contador num" aria-label={`${pendentes} não respondidas`}>{pendentes}</span> : null)}
@@ -139,6 +162,8 @@ function Casca() {
             : null)}
           {link('/contatos', <IconeContatos />, 'Contatos')}
           {sessao.permissoes.gerenciarConfig && link('/resultados', <IconeResultados />, 'Resultados')}
+          {sessao.permissoes.gerenciarConfig && link('/automacoes', <IconeAutomacoes />, 'Automações')}
+          {sessao.permissoes.gerenciarConfig && link('/anuncios', <IconeAnuncios />, 'Anúncios')}
           {sessao.permissoes.gerenciarConfig && link('/configuracoes', <IconeConfig />, <>Config<span className="nav-resto">urações</span></>)}
           {sessao.operador && link('/clientes', <IconeClientes />, 'Clientes')}
         </nav>
@@ -155,6 +180,7 @@ function Casca() {
             <input className="entrada" type="search" placeholder="Buscar contato" aria-label="Buscar contato" value={busca} onChange={(e) => setBusca(e.target.value)} />
           </form>
           <div className="acoes">
+            <BotaoTema />
             <button className="btn btn-icone btn-sino" title="Notificações e aplicativo" aria-label="Notificações e aplicativo" onClick={() => setModal('notificacoes')}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></svg>
             </button>
@@ -214,6 +240,12 @@ const IconeAgenda = () => (
 );
 const IconeResultados = () => (
   <Traco><path d="M4 20h16" /><path d="M7 16v-4M12 16V7M17 16v-6" /></Traco>
+);
+const IconeAnuncios = () => (
+  <Traco><path d="M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1z" /><path d="M15.5 8.5a5 5 0 0 1 0 7" /><path d="M18.5 5.5a9 9 0 0 1 0 13" /></Traco>
+);
+const IconeAutomacoes = () => (
+  <Traco><path d="M13 2.5 4.5 13.5H12l-1 8 8.5-11H12z" /></Traco>
 );
 const IconeContatos = () => (
   <Traco><path d="M17 19v-1.2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4V19" /><circle cx="10" cy="7" r="3.4" /><path d="M17.5 13.2a3.6 3.6 0 0 1 3.5 3.6V19" /></Traco>

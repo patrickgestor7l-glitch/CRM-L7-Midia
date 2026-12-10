@@ -163,8 +163,9 @@ export async function obterConversa(c: Cliente, id: string): Promise<ConversaDet
   if (!linha) throw naoEncontrado('Conversa não encontrada.');
   const msgs = await c.query(
     `SELECT * FROM (
-       SELECT ${COLUNAS_MENSAGEM}, u.nome AS autor_nome FROM mensagem m
+       SELECT ${COLUNAS_MENSAGEM}, coalesce(u.nome, 'Automação · ' || au.nome) AS autor_nome FROM mensagem m
          LEFT JOIN usuario u ON u.id = m.autor_id
+         LEFT JOIN automacao au ON au.id = m.automacao_id
         WHERE m.conversa_id = $1
         ORDER BY m.criado_em DESC LIMIT 500
      ) t ORDER BY criado_em ASC`,
@@ -242,7 +243,8 @@ export async function registrarMensagem(
   c: Cliente,
   conversaId: string,
   d: { texto: string | null; notaInterna: boolean; midia?: AnexoEnvio },
-  autorId: string,
+  /** null = mensagem do sistema (automação). */
+  autorId: string | null,
   opcoes: { envioRealHabilitado: boolean } = { envioRealHabilitado: false },
 ): Promise<ResultadoRegistro> {
   const cv = await c.query<{

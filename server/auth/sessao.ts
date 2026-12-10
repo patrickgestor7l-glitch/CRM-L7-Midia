@@ -53,13 +53,14 @@ export async function encerrarSessao(tokenHash: string): Promise<void> {
   await semTenant((c) => c.query('SELECT auth_encerrar_sessao($1)', [tokenHash]));
 }
 
-export function cookieSessao(token: string, seguro: boolean): string {
+/** `lembrar` falso: cookie sem validade, some quando o navegador fecha ("Lembrar de mim" desmarcado). */
+export function cookieSessao(token: string, seguro: boolean, lembrar = true): string {
   return [
     `${COOKIE_SESSAO}=${token}`,
     'Path=/',
     'HttpOnly',
     'SameSite=Strict',
-    `Max-Age=${Math.floor(DURACAO_SESSAO_MS / 1000)}`,
+    ...(lembrar ? [`Max-Age=${Math.floor(DURACAO_SESSAO_MS / 1000)}`] : []),
     ...(seguro ? ['Secure'] : []),
   ].join('; ');
 }

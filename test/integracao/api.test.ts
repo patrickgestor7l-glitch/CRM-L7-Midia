@@ -52,6 +52,16 @@ describe('autenticação e proteção', () => {
     assert.match(cookie, /SameSite=Strict/);
   });
 
+  test('"Lembrar de mim" desmarcado: cookie sem validade (sai ao fechar o navegador); marcado: dura a sessão', async () => {
+    const entrar = (lembrar?: boolean) => fetch(`${api.base}/api/sessao`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'bruno@aurora.demo', senha: 'demo1234', ...(lembrar === undefined ? {} : { lembrar }) }),
+    }).then((r) => r.headers.get('set-cookie') ?? '');
+    assert.doesNotMatch(await entrar(false), /Max-Age/);
+    assert.match(await entrar(true), /Max-Age=\d+/);
+    assert.match(await entrar(), /Max-Age=\d+/, 'sem o campo, continua como antes');
+  });
+
   test('o token de sessão não fica gravado no banco, só o hash', async () => {
     const r = await fetch(`${api.base}/api/sessao`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },

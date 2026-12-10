@@ -69,6 +69,7 @@ export interface ApiTeste {
     provedorPadrao?: 'uazapi' | 'evolution_go' | 'evolution_api';
     buscarFoto?: (url: string) => Promise<Buffer | null>;
     meta?: { graphUrl: string; versao: string };
+    google?: import('../../server/servicos/google-agenda.ts').ConfigGoogle | null;
     chaveMestra?: Buffer;
     baseUrl: string;
   };
@@ -107,6 +108,7 @@ export async function subirApi(b: BancoTeste): Promise<ApiTeste> {
     provedorPadrao: undefined as 'uazapi' | 'evolution_go' | 'evolution_api' | undefined,
     buscarFoto: undefined as ((url: string) => Promise<Buffer | null>) | undefined,
     meta: undefined as { graphUrl: string; versao: string } | undefined,
+    google: null as import('../../server/servicos/google-agenda.ts').ConfigGoogle | null,
   };
   const app = criarApp(opcoes);
   await new Promise<void>((r) => app.listen(0, r));

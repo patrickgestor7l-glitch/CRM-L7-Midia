@@ -14,6 +14,7 @@ export function Clientes() {
   const carga = useCarga(() => api.get<ClienteAgenciaDTO[]>('/api/plataforma/clientes'), [], 30000);
   const [novo, setNovo] = useState(false);
   const [busca, setBusca] = useState('');
+  const [excluindo, setExcluindo] = useState<ClienteAgenciaDTO | null>(null);
 
   async function bloquear(c: ClienteAgenciaDTO) {
     const bloquearAgora = !c.bloqueado;
@@ -77,6 +78,9 @@ export function Clientes() {
                       <button className={`btn btn-pequeno btn-fantasma${c.bloqueado ? '' : ' texto-perigo'}`} onClick={() => void bloquear(c)}>
                         {c.bloqueado ? 'Liberar' : 'Bloquear'}
                       </button>
+                      {c.bloqueado && (
+                        <button className="btn btn-pequeno btn-perigo" onClick={() => setExcluindo(c)}>Excluir</button>
+                      )}
                     </>
                   )}
                 </td>
@@ -89,6 +93,12 @@ export function Clientes() {
         Para criar ou trocar logins da equipe de um cliente, clique em <strong>Acessar</strong> e vá em
         Configurações → Equipe e acessos. O admin do cliente também consegue fazer isso sozinho.
       </p>
+      <p className="mudo">
+        Cliente que parou de usar o CRM: primeiro <strong>Bloqueie</strong>; depois aparece o botão <strong>Excluir</strong>,
+        que apaga a conta e todos os dados dela de vez.
+      </p>
+      {excluindo && <ModalExcluirCliente cliente={excluindo} fechar={() => setExcluindo(null)}
+        aoExcluir={() => { setExcluindo(null); void carga.recarregar({ silencioso: true }); }} />}
       {novo && <ModalNovoCliente fechar={() => setNovo(false)} aoCriar={() => { setNovo(false); void carga.recarregar({ silencioso: true }); }} />}
     </div>
   );
@@ -138,6 +148,50 @@ function ModalNovoCliente({ fechar, aoCriar }: { fechar: () => void; aoCriar: ()
         <div className="rodape-modal">
           <button type="button" className="btn" onClick={fechar}>Cancelar</button>
           <button type="submit" className="btn btn-primario" disabled={salvando}>Cadastrar cliente</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function ModalExcluirCliente({ cliente, fechar, aoExcluir }: { cliente: ClienteAgenciaDTO; fechar: () => void; aoExcluir: () => void }) {
+  const avisar = useAviso();
+  const [nome, setNome] = useState('');
+  const [erro, setErro] = useState<string | null>(null);
+  const [ocupado, setOcupado] = useState(false);
+  const confere = nome.trim().toLowerCase() === cliente.nome.trim().toLowerCase();
+
+  async function excluir(e: FormEvent) {
+    e.preventDefault();
+    setErro(null);
+    setOcupado(true);
+    try {
+      await api.post(`/api/plataforma/clientes/${cliente.id}/excluir`, { confirmacao: nome });
+      avisar(`${cliente.nome} foi excluído.`);
+      aoExcluir();
+    } catch (err) {
+      setErro(err instanceof ErroApi ? err.message : 'Não foi possível excluir.');
+      setOcupado(false);
+    }
+  }
+
+  return (
+    <Modal titulo={`Excluir ${cliente.nome}`} fechar={fechar}
+      descricao="Apaga a conta do cliente e TUDO o que há nela: contatos, conversas, mensagens, funis, oportunidades, agenda e logins. Não dá para desfazer.">
+      <form onSubmit={excluir}>
+        <div className="alerta alerta-erro" style={{ marginBottom: 14 }}>
+          <strong>Isso é definitivo.</strong> Se o cliente puder voltar, prefira deixar só bloqueado — bloqueado não entra, mas nada se perde.
+          {cliente.contatos > 0 && <> Esta conta tem <strong>{cliente.contatos} contato(s)</strong>.</>}
+          {' '}Se o cliente quiser os contatos, libere o acesso, entre e exporte a planilha antes (Contatos → Exportar).
+          O número de WhatsApp dele continua no servidor do WhatsApp; desconecte por lá se for preciso.
+        </div>
+        <Campo id="ex-nome" rotulo={`Para confirmar, digite o nome do cliente: ${cliente.nome}`}>
+          <input id="ex-nome" className="entrada" autoComplete="off" value={nome} onChange={(e) => setNome(e.target.value)} />
+        </Campo>
+        {erro && <div className="alerta alerta-erro" role="alert">{erro}</div>}
+        <div className="rodape-modal">
+          <button type="button" className="btn" onClick={fechar}>Cancelar</button>
+          <button type="submit" className="btn btn-perigo" disabled={!confere || ocupado}>Excluir para sempre</button>
         </div>
       </form>
     </Modal>

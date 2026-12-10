@@ -1,0 +1,254 @@
+/**
+ * Painel de anúncios do Meta: busca na Marketing API (Graph API, /insights)
+ * o que a conta de anúncios gastou e entregou, e cruza com o que o CRM sabe
+ * (leads que vieram de anúncio e vendas deles).
+ *
+ * Nada do Meta é guardado no banco: os números são pedidos na hora e ficam
+ * alguns minutos em memória, para não estourar o limite de chamadas do Meta.
+ * Token só no backend, cifrado; nunca em log nem em mensagem de erro.
+ */
+import type { Cliente } from '../db/conexao.ts';
+import type { AnunciosMetaDTO, IntegracaoAnunciosDTO, MetricasAnuncioDTO } from '../compartilhado/tipos.ts';
+import { cifrarCredencial, decifrarCredencial } from '../lib/crypto.ts';
+import { ErroHttp } from '../http/roteador.ts';
+import type { ConfigMeta } from './conversoes-meta.ts';
+
+const FUSO = 'America/Sao_Paulo';
+const CACHE_MS = 10 * 60_000;
+const cache = new Map<string, { em: number; dados: AnunciosMetaDTO }>();
+
+/** "123", "act_123" ou o link do Gerenciador (…act=123…) → "act_123". */
+export function normalizarConta(entrada: string): string | null {
+  const t = entrada.trim();
+  const m = /(?:^act_|[?&]act=|^)(\d{5,25})(?:$|&|\b)/.exec(t);
+  return m ? `act_${m[1]}` : null;
+}
+
+// ─────────────────────────── Configuração ───────────────────────────
+
+export async function obterIntegracaoAnuncios(c: Cliente, chaveDisponivel: boolean): Promise<IntegracaoAnunciosDTO> {
+  const r = await c.query<{ conta_id: string; token_cifrado: string | null; atualizado_em: Date }>(
+    'SELECT conta_id, token_cifrado, atualizado_em FROM integracao_meta_anuncios WHERE empresa_id = tenant_atual()');
+  const vendas = await c.query('SELECT 1 FROM integracao_meta WHERE empresa_id = tenant_atual()');
+  const l = r.rows[0];
+  return {
+    configurada: Boolean(l),
+    contaId: l?.conta_id ?? null,
+    tokenDaIntegracaoVendas: Boolean(l) && l!.token_cifrado == null,
+    podeUsarTokenVendas: Boolean(vendas.rows[0]),
+    chaveDisponivel,
+    atualizadoEm: l ? l.atualizado_em.toISOString() : null,
+  };
+}
+
+export async function salvarIntegracaoAnuncios(
+  c: Cliente, d: { conta: string; token: string | null; usarTokenVendas: boolean }, usuarioId: string, chaveMestra: Buffer,
+): Promise<void> {
+  const conta = normalizarConta(d.conta);
+  if (!conta) throw new ErroHttp(422, 'conta_invalida', 'Informe o número da conta de anúncios (só números, como aparece no Gerenciador de Anúncios).');
+  const atual = (await c.query<{ token_cifrado: string | null }>(
+    'SELECT token_cifrado FROM integracao_meta_anuncios WHERE empresa_id = tenant_atual()')).rows[0];
+  let token: string | null;
+  if (d.usarTokenVendas) {
+    const v = await c.query('SELECT 1 FROM integracao_meta WHERE empresa_id = tenant_atual()');
+    if (!v.rows[0]) throw new ErroHttp(422, 'sem_token_vendas', 'Não há token salvo em "Avisar vendas ao Meta". Cole um token aqui.');
+    token = null;
+  } else if (d.token) {
+    token = cifrarCredencial(d.token, chaveMestra);
+  } else if (atual?.token_cifrado) {
+    token = atual.token_cifrado;
+  } else {
+    throw new ErroHttp(422, 'token_obrigatorio', 'Cole o token de acesso do Meta.');
+  }
+  await c.query(
+    `INSERT INTO integracao_meta_anuncios (empresa_id, conta_id, token_cifrado, atualizado_por)
+     VALUES (tenant_atual(), $1, $2, $3)
+     ON CONFLICT (empresa_id) DO UPDATE SET conta_id = EXCLUDED.conta_id, token_cifrado = EXCLUDED.token_cifrado,
+       atualizado_por = EXCLUDED.atualizado_por, atualizado_em = now()`,
+    [conta, token, usuarioId]);
+  limparCache(c);
+}
+
+export async function excluirIntegracaoAnuncios(c: Cliente): Promise<void> {
+  await c.query('DELETE FROM integracao_meta_anuncios WHERE empresa_id = tenant_atual()');
+  limparCache(c);
+}
+
+function limparCache(_c: Cliente): void {
+  cache.clear();
+}
+
+// ─────────────────────────── Leitura do Meta ───────────────────────────
+
+type Acao = { action_type: string; value: string };
+type LinhaInsight = Record<string, unknown> & { actions?: Acao[]; action_values?: Acao[] };
+
+class ErroMeta extends Error {}
+
+async function graph(cfg: ConfigMeta, caminho: string, params: Record<string, string>, token: string): Promise<LinhaInsight[]> {
+  const url = new URL(`${cfg.graphUrl}/${cfg.versao}/${caminho}`);
+  for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+  let resp: Response;
+  try {
+    resp = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20_000) });
+  } catch {
+    throw new ErroMeta('O Meta não respondeu. Tente de novo em instantes.');
+  }
+  let j: { data?: LinhaInsight[]; error?: { code?: number; message?: string; error_user_msg?: string } } & Record<string, unknown>;
+  try { j = await resp.json() as typeof j; } catch { throw new ErroMeta(`Resposta inesperada do Meta (HTTP ${resp.status}).`); }
+  if (!resp.ok || j.error) {
+    const code = j.error?.code;
+    if (code === 190) throw new ErroMeta('O token do Meta expirou ou foi revogado. Gere um novo e salve em Configurações → Anúncios do Meta.');
+    if (code === 10 || code === 200 || (code ?? 0) >= 200 && (code ?? 0) < 300) {
+      throw new ErroMeta('O token não tem permissão para ler esta conta de anúncios (precisa de "ads_read" e acesso à conta).');
+    }
+    if (code === 4 || code === 17 || code === 613 || code === 80004) throw new ErroMeta('O Meta pediu para esperar (limite de consultas). Tente de novo em alguns minutos.');
+    const m = (j.error?.error_user_msg || j.error?.message || `HTTP ${resp.status}`).replace(/EAA[A-Za-z0-9]+/g, '[token]').slice(0, 300);
+    throw new ErroMeta(`O Meta recusou: ${m}`);
+  }
+  return j.data ?? [j as LinhaInsight];
+}
+
+const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const cents = (v: unknown) => Math.round(num(v) * 100);
+
+/** Primeiro tipo de ação presente (a ordem diz qual é o mais confiável). */
+function acao(lista: Acao[] | undefined, tipos: string[]): number {
+  if (!lista) return 0;
+  for (const t of tipos) {
+    const a = lista.find((x) => x.action_type === t);
+    if (a) return num(a.value);
+  }
+  return 0;
+}
+const CONVERSA = ['onsite_conversion.messaging_conversation_started_7d'];
+const LEAD = ['lead', 'onsite_conversion.lead_grouped', 'offsite_conversion.fb_pixel_lead'];
+const COMPRA = ['omni_purchase', 'purchase', 'offsite_conversion.fb_pixel_purchase'];
+
+/** Métricas de uma linha do /insights. Exportado para os testes. */
+export function metricas(l: LinhaInsight | undefined): MetricasAnuncioDTO {
+  const inv = cents(l?.['spend']);
+  const imp = num(l?.['impressions']);
+  const cliques = num(l?.['inline_link_clicks']);
+  return {
+    investimentoCents: inv,
+    impressoes: imp,
+    alcance: num(l?.['reach']),
+    frequencia: l?.['frequency'] != null ? Math.round(num(l['frequency']) * 100) / 100 : null,
+    cliquesLink: cliques,
+    ctrPct: imp ? Math.round((cliques / imp) * 10000) / 100 : null,
+    cpcCents: cliques ? Math.round(inv / cliques) : null,
+    cpmCents: imp ? Math.round((inv / imp) * 1000) : null,
+    conversas: acao(l?.actions, CONVERSA),
+    leadsMeta: acao(l?.actions, LEAD),
+    comprasMeta: acao(l?.actions, COMPRA),
+    valorComprasMetaCents: Math.round(acao(l?.action_values, COMPRA) * 100),
+  };
+}
+
+const resultadosDe = (l: LinhaInsight) => acao(l.actions, CONVERSA) + acao(l.actions, LEAD) + acao(l.actions, COMPRA);
+
+function diaMenos(iso: string, n: number): string {
+  const d = new Date(`${iso}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - n);
+  return d.toISOString().slice(0, 10);
+}
+
+export async function painelAnuncios(
+  c: Cliente, de: string, ate: string, chaveMestra: Buffer | null, cfg: ConfigMeta, empresaId: string,
+): Promise<AnunciosMetaDTO> {
+  if (ate < de) throw new ErroHttp(422, 'periodo_invalido', 'A data final vem antes da inicial.');
+  const dias = Math.round((Date.parse(ate) - Date.parse(de)) / 86400000) + 1;
+  if (dias > 366) throw new ErroHttp(422, 'periodo_longo', 'Escolha um período de até 1 ano.');
+
+  const r = await c.query<{ conta_id: string; token_cifrado: string | null; token_vendas: string | null }>(
+    `SELECT a.conta_id, a.token_cifrado,
+            (SELECT m.token_cifrado FROM integracao_meta m WHERE m.empresa_id = tenant_atual()) AS token_vendas
+       FROM integracao_meta_anuncios a WHERE a.empresa_id = tenant_atual()`);
+  const conf = r.rows[0];
+  if (!conf) throw new ErroHttp(409, 'nao_configurada', 'Conecte a conta de anúncios em Configurações → Anúncios do Meta.');
+  const cifrado = conf.token_cifrado ?? conf.token_vendas;
+  if (!cifrado) throw new ErroHttp(409, 'sem_token', 'O token do Meta foi removido. Cole um novo em Configurações → Anúncios do Meta.');
+
+  const chave = `${empresaId}|${conf.conta_id}|${de}|${ate}`;
+  const guardado = cache.get(chave);
+  let base: AnunciosMetaDTO;
+  if (guardado && Date.now() - guardado.em < CACHE_MS) {
+    base = guardado.dados;
+  } else {
+    if (!chaveMestra) throw new ErroHttp(503, 'sem_chave', 'O servidor está sem a chave de criptografia (MASTER_KEY_BASE64). Fale com o suporte.');
+    const token = decifrarCredencial(cifrado, chaveMestra);
+    const ant = { since: diaMenos(de, dias), until: diaMenos(de, 1) };
+    const intervalo = JSON.stringify({ since: de, until: ate });
+    const campos = 'spend,impressions,reach,frequency,inline_link_clicks,actions,action_values';
+    try {
+      const [conta, atual, anterior, porDia, campanhas, estados, publico, plataformas] = await Promise.all([
+        graph(cfg, conf.conta_id, { fields: 'name,currency' }, token),
+        graph(cfg, `${conf.conta_id}/insights`, { fields: campos, time_range: intervalo }, token),
+        graph(cfg, `${conf.conta_id}/insights`, { fields: campos, time_range: JSON.stringify(ant) }, token),
+        graph(cfg, `${conf.conta_id}/insights`, { fields: 'spend,inline_link_clicks,actions', time_range: intervalo, time_increment: '1', limit: '400' }, token),
+        graph(cfg, `${conf.conta_id}/insights`, { fields: `campaign_id,campaign_name,${campos}`, level: 'campaign', time_range: intervalo, limit: '200' }, token),
+        graph(cfg, `${conf.conta_id}/campaigns`, { fields: 'id,effective_status', limit: '500' }, token).catch(() => [] as LinhaInsight[]),
+        graph(cfg, `${conf.conta_id}/insights`, { fields: 'spend,actions', breakdowns: 'age,gender', time_range: intervalo, limit: '200' }, token),
+        graph(cfg, `${conf.conta_id}/insights`, { fields: 'spend,actions', breakdowns: 'publisher_platform', time_range: intervalo, limit: '50' }, token),
+      ]);
+      const status = new Map(estados.map((e) => [String(e['id']), String(e['effective_status'] ?? '')]));
+      const mapaDia = new Map(porDia.map((l) => [String(l['date_start']), l]));
+      const serie: AnunciosMetaDTO['porDia'] = [];
+      for (let i = 0; i < dias; i++) {
+        const d = diaMenos(ate, dias - 1 - i);
+        const l = mapaDia.get(d);
+        serie.push({ dia: d, investimentoCents: cents(l?.['spend']), conversas: l ? acao(l.actions, CONVERSA) : 0, cliquesLink: num(l?.['inline_link_clicks']) });
+      }
+      base = {
+        de, ate,
+        conta: { id: conf.conta_id, nome: String(conta[0]?.['name'] ?? conf.conta_id), moeda: String(conta[0]?.['currency'] ?? 'BRL') },
+        atual: metricas(atual[0]),
+        anterior: metricas(anterior[0]),
+        crm: { leadsAnuncio: 0, leadsTotal: 0, vendasAnuncio: 0, receitaAnuncioCents: 0 },
+        porDia: serie,
+        campanhas: campanhas
+          .map((l) => ({ id: String(l['campaign_id']), nome: String(l['campaign_name'] ?? ''), status: status.get(String(l['campaign_id'])) || null, ...metricas(l) }))
+          .sort((a, b) => b.investimentoCents - a.investimentoCents),
+        publico: publico.map((l) => ({
+          idade: String(l['age'] ?? '?'),
+          genero: l['gender'] === 'male' ? 'masculino' as const : l['gender'] === 'female' ? 'feminino' as const : 'outro' as const,
+          investimentoCents: cents(l['spend']),
+          resultados: resultadosDe(l),
+        })),
+        plataformas: plataformas.map((l) => ({
+          plataforma: String(l['publisher_platform'] ?? 'outro'), investimentoCents: cents(l['spend']), resultados: resultadosDe(l),
+        })).sort((a, b) => b.investimentoCents - a.investimentoCents),
+        atualizadoEm: new Date().toISOString(),
+      };
+      cache.set(chave, { em: Date.now(), dados: base });
+    } catch (e) {
+      if (e instanceof ErroMeta) throw new ErroHttp(502, 'meta_recusou', e.message);
+      throw e;
+    }
+  }
+
+  // Lado do CRM: sempre fresco (é o banco local).
+  const INI = `(($1::date)::timestamp AT TIME ZONE '${FUSO}')`;
+  const FIM = `((($2::date) + 1)::timestamp AT TIME ZONE '${FUSO}')`;
+  const crm = (await c.query(
+    `SELECT count(*) FILTER (WHERE criada) AS leads_total,
+            count(*) FILTER (WHERE criada AND anuncio) AS leads_anuncio,
+            count(*) FILTER (WHERE vendida AND anuncio) AS vendas_anuncio,
+            sum(valor_fechado_cents) FILTER (WHERE vendida AND anuncio) AS receita
+       FROM (SELECT o.valor_fechado_cents,
+                    o.criada_em >= ${INI} AND o.criada_em < ${FIM} AS criada,
+                    o.status_comercial = 'ganho' AND o.data_venda BETWEEN $1::date AND $2::date AS vendida,
+                    origem_do_lead(o.contato_id) LIKE 'Anúncio:%' AS anuncio
+               FROM oportunidade o) x
+      WHERE criada OR vendida`, [de, ate])).rows[0]!;
+  return {
+    ...base,
+    crm: {
+      leadsTotal: num(crm['leads_total']),
+      leadsAnuncio: num(crm['leads_anuncio']),
+      vendasAnuncio: num(crm['vendas_anuncio']),
+      receitaAnuncioCents: num(crm['receita']),
+    },
+  };
+}

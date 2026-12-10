@@ -14,6 +14,7 @@ import { ErroHttp, naoEncontrado } from '../http/roteador.ts';
 import { log } from '../lib/logger.ts';
 import { abrirConversaDoContato, registrarMensagem } from './conversas.ts';
 import { cutucarEnvio } from './envio.ts';
+import { aposEnviar, conferirAntesDeEnviar } from './automacoes.ts';
 
 export const MAX_DESTINATARIOS = 1000;
 /** Intervalo aleatório entre mensagens da campanha: 4 a 8 s (média 6 s = 10 por minuto). */
@@ -169,16 +170,19 @@ type Desfecho = 'enviado' | 'enfileirado' | 'adiado' | 'falha' | 'ignorado';
 
 async function processar(c: Cliente, id: string, envioRealHabilitado: boolean): Promise<Desfecho> {
   const r = await c.query<{
-    contato_id: string; conversa_id: string | null; campanha_id: string | null; texto: string; autor_id: string;
-    estado: string; opt_out: boolean; contato_nome: string | null; autor_nome: string; empresa_nome: string; fuso: string;
-    cancelada: boolean;
+    contato_id: string; conversa_id: string | null; campanha_id: string | null; texto: string; autor_id: string | null;
+    estado: string; opt_out: boolean; contato_nome: string | null; autor_nome: string | null; empresa_nome: string; fuso: string;
+    cancelada: boolean; execucao_id: string | null;
   }>(
-    `SELECT p.contato_id, p.conversa_id, p.campanha_id, p.texto, p.autor_id, p.estado,
-            ct.opt_out, ct.nome AS contato_nome, u.nome AS autor_nome, e.nome AS empresa_nome, e.timezone AS fuso,
-            (ca.cancelada_em IS NOT NULL) AS cancelada
+    `SELECT p.contato_id, p.conversa_id, p.campanha_id, p.texto, p.autor_id, p.estado, p.automacao_execucao_id AS execucao_id,
+            ct.opt_out, ct.nome AS contato_nome, e.nome AS empresa_nome, e.timezone AS fuso,
+            (ca.cancelada_em IS NOT NULL) AS cancelada,
+            -- Automação não tem autor: {{atendente}} vira o responsável pela conversa.
+            coalesce(u.nome, (SELECT ur.nome FROM conversa cv JOIN usuario ur ON ur.id = cv.responsavel_id
+                               WHERE cv.contato_id = p.contato_id ORDER BY cv.ultima_mensagem_em DESC NULLS LAST LIMIT 1)) AS autor_nome
        FROM envio_programado p
        JOIN contato ct ON ct.id = p.contato_id
-       JOIN usuario u ON u.id = p.autor_id
+       LEFT JOIN usuario u ON u.id = p.autor_id
        JOIN empresa e ON e.id = p.empresa_id
        LEFT JOIN campanha ca ON ca.id = p.campanha_id
       WHERE p.id = $1 FOR UPDATE OF p`, [id]);
@@ -191,6 +195,14 @@ async function processar(c: Cliente, id: string, envioRealHabilitado: boolean): 
   if (p.opt_out) {
     await c.query(`UPDATE envio_programado SET estado = 'falha', erro = 'O contato pediu para não receber mensagens.' WHERE id = $1`, [id]);
     return 'falha';
+  }
+  if (p.execucao_id) {
+    // Automação: as condições de parada são conferidas de novo na hora H.
+    const motivo = await conferirAntesDeEnviar(c, p.execucao_id);
+    if (motivo) {
+      await c.query(`UPDATE envio_programado SET estado = 'cancelado', erro = $2 WHERE id = $1`, [id, motivo]);
+      return 'ignorado';
+    }
   }
   const canal = await podeEnviar(c);
   if (!(canal.real && envioRealHabilitado) && !canal.demo) {
@@ -207,6 +219,7 @@ async function processar(c: Cliente, id: string, envioRealHabilitado: boolean): 
   await c.query(
     `UPDATE envio_programado SET estado = 'enviado', mensagem_id = $2, conversa_id = $3, erro = NULL WHERE id = $1`,
     [id, res.mensagem.id, conversaId]);
+  if (p.execucao_id) await aposEnviar(c, p.execucao_id, res.mensagem.id);
   return res.enfileirada ? 'enfileirado' : 'enviado';
 }
 

@@ -13,6 +13,8 @@ import { iniciarWorkerEnvio } from './servicos/envio.ts';
 import { iniciarLimpezaCache } from './lib/cache-temporario.ts';
 import { iniciarWorkerProgramados } from './servicos/programados.ts';
 import { iniciarWorkerConversoes } from './servicos/conversoes-meta.ts';
+import { iniciarWorkerAutomacoes } from './servicos/automacoes.ts';
+import { configGoogleDoAmbiente, iniciarWorkerGoogleAgenda } from './servicos/google-agenda.ts';
 import { log } from './lib/logger.ts';
 
 export async function iniciarServidor(o: { porta?: number; databaseUrl?: string } = {}) {
@@ -56,6 +58,9 @@ export async function iniciarServidor(o: { porta?: number; databaseUrl?: string 
   }
   const provedorPadrao = escolhido as 'uazapi' | 'evolution_go' | 'evolution_api' | undefined || undefined;
 
+  // Google Agenda: só aparece com GOOGLE_CLIENT_ID/SECRET + BASE_URL configurados.
+  const google = configGoogleDoAmbiente(env, baseUrl);
+
   const app = criarApp({
     pastaWeb: existsSync(pastaWeb) ? pastaWeb : null,
     cookieSeguro: env('COOKIE_SECURE') === 'true',
@@ -66,6 +71,7 @@ export async function iniciarServidor(o: { porta?: number; databaseUrl?: string 
     evolutionGo,
     evolutionApi,
     provedorPadrao,
+    google,
   });
   // Worker de envio real: só liga quando há algum provedor + chave mestra configurados.
   // Sem isso, o CRM continua funcionando em modo simulado (nada sai pelo WhatsApp).
@@ -77,6 +83,10 @@ export async function iniciarServidor(o: { porta?: number; databaseUrl?: string 
   // Mensagens agendadas e envio em massa: sempre ligado (no demo viram mensagens
   // simuladas; sem WhatsApp conectado numa empresa real, esperam o número voltar).
   iniciarWorkerProgramados(envioReal);
+  // Automações (lembrete, follow-up, pós-venda...): só disparam para empresas que ligaram alguma.
+  iniciarWorkerAutomacoes();
+  // Atividades → Google Agenda de quem conectou a conta.
+  if (google && chaveMestra) iniciarWorkerGoogleAgenda(google, chaveMestra, baseUrl);
 
   // Vendas ganhas → Meta (Conversions API), para empresas que ligaram a integração.
   if (chaveMestra) iniciarWorkerConversoes(chaveMestra);

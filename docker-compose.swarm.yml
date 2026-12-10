@@ -65,6 +65,9 @@ services:
       # Qual provedor usar nas NOVAS conexões: uazapi | evolution_go | evolution_api.
       # Vazio = o único que estiver configurado (Uazapi primeiro, se ambos).
       WHATSAPP_PROVEDOR: ${WHATSAPP_PROVEDOR:-}
+      # Google Agenda (opcional): sem estas, a função fica escondida.
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       NOME_EMPRESA: ${NOME_EMPRESA}
       ADMIN_NOME: ${ADMIN_NOME}
       ADMIN_EMAIL: ${ADMIN_EMAIL}

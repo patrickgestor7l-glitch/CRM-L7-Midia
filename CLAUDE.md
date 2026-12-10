@@ -56,7 +56,7 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
   foram preservados, então restyle se faz lá, sem mexer nas telas. **A
   hachura que marca o que é simulado é trava de honestidade do produto:
   não remova.** Proposta aprovada pelo Patrick antes de aplicar.
-- **246 testes de integração contra Postgres real, 0 falhas; 103
+- **270 testes de integração contra Postgres real, 0 falhas; 103
   unitários; 12/12 no e2e.** Rode `npm run verificar` antes de
   considerar qualquer entrega terminada. Dois bugs que faziam a
   verificação mentir já foram corrigidos (09/12/2026): o `spawn` do
@@ -235,6 +235,61 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
    `equipe_definir_credencial` (SECURITY DEFINER). Migração 0017; rotas
    `/api/plataforma/{clientes,clientes/:id/{bloquear,acessar},voltar}`,
    `/api/equipe{,/:id,/:id/senha}`. Demo: `agencia@l7.demo`.
+   **Excluir cliente, marca do cliente, modo escuro e painel de anúncios
+   (10/12/2026, aguardando deploy):** Clientes → Bloquear → **Excluir** (digitar
+   o nome; apaga a empresa e tudo dela, de qualquer tabela com `empresa_id`; fica
+   só nome/data/quem em `empresa_excluida`; a instância no servidor do WhatsApp
+   NÃO é apagada). Configurações → **Aparência**: modo claro/escuro/igual ao
+   aparelho (por aparelho, `localStorage crm:tema`, CSS `[data-tema='escuro']`
+   no fim de `estilos.css`) e, para admin, nome exibido, subtítulo, cor e logo
+   (`empresa_marca`, logo ≤300 KB no banco, servido em `/api/marca/logo`; SVG com
+   script é recusado). Tela **Anúncios** (admin/supervisor): lê a Marketing API do
+   Meta na hora (`/insights`, nada guardado, 10 min em memória) e cruza com o CRM
+   (leads com origem "Anúncio:" e vendas deles → custo por lead e retorno em
+   vendas). Conexão em Configurações → Anúncios do Meta (conta + token
+   `ads_read`, ou reaproveita o token de "Avisar vendas"). **Testado só com Meta
+   falso (mock)** — o formato real das ações (`messaging_conversation_started_7d`
+   etc.) precisa ser confirmado na conta do Patrick. Migração 0018; rotas
+   `/api/plataforma/clientes/:id/excluir`, `/api/marca{,/logo}`,
+   `/api/integracoes/meta-anuncios{,/excluir}`, `GET /api/anuncios?de&ate`.
+   **Automações de mensagem (10/12/2026, aguardando deploy):** tela
+   **Automações** (admin/supervisor). Cinco tipos, todos opcionais, criados
+   DESLIGADOS e 100% editáveis (decisão do Patrick: nada engessado): lembrete de
+   agendamento (tempos antes da atividade, tipos de atividade, leitura da
+   resposta "confirmar"/"remarcar" → confirma a atividade + nota interna +
+   resposta opcional), follow-up (sequência de até 10 mensagens contadas da
+   última mensagem da equipe; filtros por etapa e etiqueta; para se o lead
+   responder, a equipe mandar outra, ganhar/perder, mudar de etapa — opcional —
+   ou ganhar etiqueta proibida), fora do horário (expediente por dia + intervalo
+   sem repetir), boas-vindas (1ª mensagem do contato) e pós-venda (venda ganha
+   ou etapa; `{{link_avaliacao}}` do Google). Janela de dias/horários de envio.
+   Ao ligar, vale só dali em diante (`ativada_em`). Editar refaz o que ainda não
+   saiu; desligar/apagar cancela o pendente. As condições de parada são
+   conferidas no ciclo (30 s) **e de novo na hora do envio**
+   (`conferirAntesDeEnviar`). Tudo sai pela fila `envio_programado` → outbox
+   (mesmas travas de honestidade); mensagem fica com `mensagem.automacao_id` e
+   aparece como "Automação · nome". Opt-out do contato é respeitado. Transcrição
+   de áudio ficou de fora (decisão do Patrick). Migração 0019; rotas
+   `/api/automacoes{,/:id,/:id/ligar,/:id/excluir,/:id/execucoes}`.
+   **Google Agenda (10/12/2026, aguardando configuração e teste real):** cada
+   pessoa conecta a própria conta (Configurações e fim da tela Agenda); as
+   atividades em que é responsável viram eventos na agenda principal dela (só
+   CRM → Google; mudou/cancelou/apagou/trocou de responsável, atualiza lá;
+   worker a cada 60 s). Refresh token cifrado (DEC-20). O retorno do Google
+   chega sem cookie (SameSite=Strict): quem conectou vem de um código de uso
+   único (`google_oauth_consumir_estado`, 15 min), e a página de retorno NÃO
+   pode ter CSP `sandbox` (senão o cookie não volta). Só aparece com
+   `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` + `BASE_URL`. **Testado só com
+   Google falso (mock).** Migração 0020; rotas
+   `/api/google-agenda{,/conectar,/desconectar,/retorno}`.
+   **Tela de login nova (10/12/2026, aguardando deploy):** visual da L7 Mídia
+   (cartão escuro, botão ciano) com fundo animado em WebGL
+   (`web/src/componentes/fundo-animado.tsx`, adaptado do "Velaris" sem
+   Tailwind/shadcn — o projeto segue com CSS puro em `estilos.css`). Quadro
+   parado para quem pede menos movimento; sem WebGL, gradiente de CSS.
+   "Lembrar de mim" desmarcado = cookie sem validade (`lembrar` em
+   `POST /api/sessao`). "Esqueci minha senha" só orienta a pedir ao admin
+   (Equipe → Trocar senha): **não existe recuperação por e-mail**.
 4. CI rodando a suíte de integração a cada commit.
 5. Mídia pela Uazapi e pela Evolution Go (hoje só pela Evolution API).
 6. ~~Iniciar conversa "do zero"~~ — feito (ver acima), falta teste real.
@@ -317,14 +372,14 @@ npm run demo             # roda local, Postgres embutido, dados de demo
 npm run demo:reset       # idem, zerando os dados
 npm run typecheck        # tsc --noEmit (backend + frontend)
 npm run test:unit        # testes unitários
-npm run test:integracao  # 246 testes contra Postgres real — rode sempre
+npm run test:integracao  # 270 testes contra Postgres real — rode sempre
 npm run test:e2e         # roteiro no Chromium
 npm run verificar        # typecheck + test + e2e — rode antes de entregar
 ```
 
 ### Antes de qualquer entrega
 1. `npm run typecheck` limpo.
-2. `npm run test:integracao` verde (246 testes hoje — se você adicionar
+2. `npm run test:integracao` verde (270 testes hoje — se você adicionar
    funcionalidade, adicione teste; se o número cair, pare e investigue).
 3. Se mudou frontend: `npx vite build web --emptyOutDir` sem erro.
 4. Revisar `git diff` antes de commitar — nenhum `.env`, nenhum token.

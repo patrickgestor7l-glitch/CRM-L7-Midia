@@ -2,6 +2,7 @@
  * Agenda: as próximas ações de todos os leads, para ninguém ser esquecido.
  * Atrasadas primeiro; "Minhas" por padrão, "Toda a equipe" para quem gerencia.
  */
+import { SecaoGoogleAgenda } from '../componentes/google-agenda.tsx';
 import type { AtividadeDTO } from '../../../server/compartilhado/tipos.ts';
 import { api } from '../lib/api.ts';
 import { useCarga } from '../lib/dados.ts';
@@ -77,6 +78,7 @@ export function Agenda() {
               ))}
             </ul>
           )}
+      <SecaoGoogleAgenda />
     </div>
   );
 }
