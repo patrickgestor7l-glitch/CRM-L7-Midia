@@ -20,6 +20,7 @@ let bruno: Cliente;
 let mock: Server;
 const pedidos: { caminho: string; params: URLSearchParams; auth: string | undefined }[] = [];
 let erroMeta: { status: number; corpo: unknown } | null = null;
+let recusarCamposCompletos = false;
 
 const acoes = (conversas: number, leads = 0) => [
   { action_type: 'onsite_conversion.messaging_conversation_started_7d', value: String(conversas) },
@@ -36,9 +37,14 @@ before(async () => {
     const q = u.searchParams;
     if (p === 'act_123456789') return enviar({ id: 'act_123456789', name: 'Conta Aurora', currency: 'BRL' });
     if (p === '' && q.get('ids') === 'ad2,ad1') {
+      return enviar({ ad1: { effective_status: 'ACTIVE', creative: { id: 'cr1' } }, ad2: { effective_status: 'ACTIVE', creative: { id: 'cr2' } } });
+    }
+    if (p === '' && q.get('ids') === 'cr2,cr1') {
+      // Como o Meta real pode fazer: recusa um campo do pedido completo.
+      if (q.get('fields')?.includes('asset_feed_spec') && recusarCamposCompletos) return enviar({ error: { code: 100, message: 'Tried accessing nonexisting field' } }, 400);
       return enviar({
-        ad1: { effective_status: 'ACTIVE', creative: { object_type: 'PHOTO', image_url: 'https://scontent.xx.fbcdn.net/foto.jpg', title: 'Botox', body: 'Agende já' } },
-        ad2: { effective_status: 'ACTIVE', creative: { object_type: 'VIDEO', video_id: 'v9', thumbnail_url: 'https://evil.example.com/x.jpg', instagram_permalink_url: 'https://www.instagram.com/p/abc/' } },
+        cr1: { object_type: 'PHOTO', image_url: 'https://scontent.xx.fbcdn.net/foto.jpg', title: 'Botox', body: 'Agende já' },
+        cr2: { object_type: 'VIDEO', video_id: 'v9', thumbnail_url: 'https://evil.example.com/x.jpg', instagram_permalink_url: 'https://www.instagram.com/p/abc/' },
       });
     }
     if (p === '' && q.get('ids') === 'v9') {
@@ -281,6 +287,20 @@ describe('painel de anúncios do Meta', () => {
     const antes = pedidos.length;
     assert.equal((await patricia.get('/api/anuncios?de=2026-12-01&ate=2026-12-07')).status, 200);
     assert.equal(pedidos.length, antes);
+  });
+
+  test('criativos: se o Meta recusa o pedido completo, tenta com o mínimo e mantém a imagem', async () => {
+    recusarCamposCompletos = true;
+    try {
+      const r = await patricia.get('/api/anuncios?de=2026-12-08&ate=2026-12-09');
+      assert.equal(r.status, 200, JSON.stringify(r.corpo));
+      const foto = r.corpo.criativos.find((c: { id: string }) => c.id === 'ad1');
+      assert.equal(foto.imagemUrl, 'https://scontent.xx.fbcdn.net/foto.jpg');
+      const video = r.corpo.criativos.find((c: { id: string }) => c.id === 'ad2');
+      assert.equal(video.videoUrl, 'https://video.xx.fbcdn.net/v.mp4');
+    } finally {
+      recusarCamposCompletos = false;
+    }
   });
 
   test('a agência vê a análise completa e pode ver como o cliente vê', async () => {

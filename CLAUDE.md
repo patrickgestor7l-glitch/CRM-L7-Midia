@@ -56,7 +56,7 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
   foram preservados, então restyle se faz lá, sem mexer nas telas. **A
   hachura que marca o que é simulado é trava de honestidade do produto:
   não remova.** Proposta aprovada pelo Patrick antes de aplicar.
-- **271 testes de integração contra Postgres real, 0 falhas; 103
+- **272 testes de integração contra Postgres real, 0 falhas; 103
   unitários; 12/12 no e2e.** Rode `npm run verificar` antes de
   considerar qualquer entrega terminada. Dois bugs que faziam a
   verificação mentir já foram corrigidos (09/12/2026): o `spawn` do
@@ -390,14 +390,14 @@ npm run demo             # roda local, Postgres embutido, dados de demo
 npm run demo:reset       # idem, zerando os dados
 npm run typecheck        # tsc --noEmit (backend + frontend)
 npm run test:unit        # testes unitários
-npm run test:integracao  # 271 testes contra Postgres real — rode sempre
+npm run test:integracao  # 272 testes contra Postgres real — rode sempre
 npm run test:e2e         # roteiro no Chromium
 npm run verificar        # typecheck + test + e2e — rode antes de entregar
 ```
 
 ### Antes de qualquer entrega
 1. `npm run typecheck` limpo.
-2. `npm run test:integracao` verde (271 testes hoje — se você adicionar
+2. `npm run test:integracao` verde (272 testes hoje — se você adicionar
    funcionalidade, adicione teste; se o número cair, pare e investigue).
 3. Se mudou frontend: `npx vite build web --emptyOutDir` sem erro.
 4. Revisar `git diff` antes de commitar — nenhum `.env`, nenhum token.

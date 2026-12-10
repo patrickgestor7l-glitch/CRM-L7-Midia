@@ -11,6 +11,7 @@ import type { Cliente } from '../db/conexao.ts';
 import type { AnunciosMetaDTO, CriativoAnuncioDTO, IntegracaoAnunciosDTO, MetricasAnuncioDTO } from '../compartilhado/tipos.ts';
 import { cifrarCredencial, decifrarCredencial } from '../lib/crypto.ts';
 import { ErroHttp } from '../http/roteador.ts';
+import { log } from '../lib/logger.ts';
 import type { ConfigMeta } from './conversoes-meta.ts';
 
 const FUSO = 'America/Sao_Paulo';
@@ -182,7 +183,7 @@ function urlMidia(v: unknown): string | null {
   if (typeof v !== 'string') return null;
   try {
     const u = new URL(v);
-    return u.protocol === 'https:' && /(^|\.)(fbcdn\.net|cdninstagram\.com)$/.test(u.hostname) ? u.toString() : null;
+    return u.protocol === 'https:' && /(^|\.)(fbcdn\.net|cdninstagram\.com|fbsbx\.com|facebook\.com)$/.test(u.hostname) ? u.toString() : null;
   } catch { return null; }
 }
 function urlPublicacao(v: unknown): string | null {
@@ -225,17 +226,37 @@ async function buscarCriativos(cfg: ConfigMeta, conta: string, intervalo: string
   const topo = ordem.slice(0, 8);
   if (!topo.length) return { lista: [], criterio };
 
-  const det = await graphBruto(cfg, '', {
-    ids: topo.map((a) => a.id).join(','),
-    fields: 'effective_status,creative.thumbnail_width(720).thumbnail_height(720){object_type,thumbnail_url,image_url,video_id,title,body,instagram_permalink_url,effective_object_story_id,object_story_spec}',
-  }, token).catch(() => ({} as Record<string, unknown>));
-  type Criativo = Record<string, unknown> & { object_story_spec?: { video_data?: { video_id?: string; image_url?: string }; link_data?: { child_attachments?: unknown[] } } };
-  const criativo = (id: string) => ((det[id] as Record<string, unknown> | undefined)?.['creative'] ?? {}) as Criativo;
-  const videoDe = (c: Criativo) => String(c['video_id'] ?? c.object_story_spec?.video_data?.video_id ?? '') || null;
+  // 1) Anúncio → id do criativo. 2) Criativo → mídia (com plano B de campos
+  // mínimos). 3) Vídeo → arquivo. Cada passo que falha é registrado no log
+  // (sem token) e não derruba o resto: o anúncio só fica sem prévia.
+  const falhou = (passo: string) => (e: unknown) => {
+    log.warn('anuncios: falha ao buscar criativos', { passo, erro: e instanceof Error ? e.message.slice(0, 200) : 'desconhecido' });
+    return {} as Record<string, unknown>;
+  };
+  const det = await graphBruto(cfg, '', { ids: topo.map((a) => a.id).join(','), fields: 'effective_status,creative{id}' }, token).catch(falhou('anuncio'));
+  const idCriativo = (adId: string) => String(((det[adId] as Record<string, unknown> | undefined)?.['creative'] as Record<string, unknown> | undefined)?.['id'] ?? '') || null;
+  const idsCriativos = [...new Set(topo.map((a) => idCriativo(a.id)).filter((v): v is string => Boolean(v)))];
+  let cri: Record<string, unknown> = {};
+  if (idsCriativos.length) {
+    const base = { ids: idsCriativos.join(','), thumbnail_width: '720', thumbnail_height: '720' };
+    cri = await graphBruto(cfg, '', {
+      ...base, fields: 'object_type,thumbnail_url,image_url,video_id,title,body,instagram_permalink_url,effective_object_story_id,object_story_spec,asset_feed_spec',
+    }, token).catch(async (e: unknown) => {
+      falhou('criativo')(e);
+      return graphBruto(cfg, '', { ...base, fields: 'object_type,thumbnail_url,image_url,video_id' }, token).catch(falhou('criativo-minimo'));
+    });
+  }
+  type Criativo = Record<string, unknown> & {
+    object_story_spec?: { video_data?: { video_id?: string; image_url?: string }; link_data?: { picture?: string; child_attachments?: { picture?: string }[] }; photo_data?: { url?: string } };
+    asset_feed_spec?: { videos?: { video_id?: string; thumbnail_url?: string }[]; images?: { url?: string }[]; bodies?: { text?: string }[]; titles?: { text?: string }[] };
+  };
+  const criativo = (adId: string) => { const id = idCriativo(adId); return ((id ? cri[id] : undefined) ?? {}) as Criativo; };
+  const videoDe = (c: Criativo) =>
+    String(c['video_id'] ?? c.object_story_spec?.video_data?.video_id ?? c.asset_feed_spec?.videos?.[0]?.video_id ?? '') || null;
 
   const videos = [...new Set(topo.map((a) => videoDe(criativo(a.id))).filter((v): v is string => Boolean(v)))];
   const vd = videos.length
-    ? await graphBruto(cfg, '', { ids: videos.join(','), fields: 'source,picture,permalink_url' }, token).catch(() => ({} as Record<string, unknown>))
+    ? await graphBruto(cfg, '', { ids: videos.join(','), fields: 'source,picture,permalink_url' }, token).catch(falhou('video'))
     : {};
 
   const lista = topo.map((a): CriativoAnuncioDTO => {
@@ -249,10 +270,13 @@ async function buscarCriativos(cfg: ConfigMeta, conta: string, intervalo: string
       id: a.id, nome: a.nome, campanha: a.campanha,
       status: typeof (det[a.id] as Record<string, unknown> | undefined)?.['effective_status'] === 'string' ? String((det[a.id] as Record<string, unknown>)['effective_status']) : null,
       tipo: video || tipoObj === 'VIDEO' ? 'video' : carrossel ? 'carrossel' : tipoObj === 'PHOTO' || c['image_url'] || c['thumbnail_url'] ? 'imagem' : 'outro',
-      imagemUrl: urlMidia(c['image_url']) ?? urlMidia(v?.['picture']) ?? urlMidia(c['thumbnail_url']),
+      imagemUrl: urlMidia(c['image_url']) ?? urlMidia(c.object_story_spec?.video_data?.image_url) ?? urlMidia(c.object_story_spec?.link_data?.picture)
+        ?? urlMidia(c.object_story_spec?.photo_data?.url) ?? urlMidia(c.object_story_spec?.link_data?.child_attachments?.[0]?.picture)
+        ?? urlMidia(c.asset_feed_spec?.images?.[0]?.url) ?? urlMidia(c.asset_feed_spec?.videos?.[0]?.thumbnail_url)
+        ?? urlMidia(v?.['picture']) ?? urlMidia(c['thumbnail_url']),
       videoUrl: urlMidia(v?.['source']),
       linkPublicacao: urlPublicacao(c['instagram_permalink_url']) ?? urlPublicacao(v?.['permalink_url'] ? `https://www.facebook.com${String(v['permalink_url'])}` : null) ?? urlPublicacao(story),
-      titulo: textoCurto(c['title'], 200), texto: textoCurto(c['body'], 600),
+      titulo: textoCurto(c['title'] ?? c.asset_feed_spec?.titles?.[0]?.text, 200), texto: textoCurto(c['body'] ?? c.asset_feed_spec?.bodies?.[0]?.text, 600),
       metricas: a.m,
     };
   });
