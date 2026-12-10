@@ -101,11 +101,36 @@ export interface CriativoAnuncioDTO {
   imagemUrl: string | null;
   /** Arquivo do vídeo para tocar na tela; null quando o Meta não libera (aí vale o link). */
   videoUrl: string | null;
+  /**
+   * Prévia oficial do anúncio (página do Meta em www.facebook.com, feita para
+   * ser mostrada dentro de outra página). Toca o vídeo mesmo quando o Meta não
+   * libera o arquivo. Vale por algumas horas; o painel busca de novo.
+   */
+  previaUrl: string | null;
   /** Link da publicação no Instagram/Facebook. */
   linkPublicacao: string | null;
   titulo: string | null;
   texto: string | null;
   metricas: MetricasAnuncioDTO;
+}
+
+/** Relatório semanal de anúncios (texto pronto para o WhatsApp) — só a agência. */
+export interface RelatorioAnunciosDTO {
+  texto: string;
+  de: string;
+  ate: string;
+  /** Grupo do cliente que recebe o relatório (configurado pela agência). */
+  grupo: { jid: string; nome: string | null } | null;
+  ultimoEnvioEm: string | null;
+  /** O número da agência está conectado e pode enviar? Se não, o motivo. */
+  envioDisponivel: boolean;
+  motivoSemEnvio: string | null;
+}
+
+export interface GrupoWhatsAppDTO {
+  id: string;
+  nome: string;
+  membros: number | null;
 }
 
 export interface AnunciosMetaDTO {

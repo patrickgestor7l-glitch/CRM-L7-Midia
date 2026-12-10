@@ -218,6 +218,20 @@ export async function fotoPerfilEvolutionApi(
   return url && /^https:\/\//.test(url) ? url : null;
 }
 
+/** Grupos de que o número participa (id …@g.us e nome), sem os participantes. */
+export async function listarGruposEvolutionApi(
+  cfg: ConfigEvolutionApi, name: string, token: string,
+): Promise<{ id: string; nome: string; membros: number | null }[]> {
+  const r = await chamar(cfg, `/group/fetchAllGroups/${enc(name)}?getParticipants=false`, 'GET', token);
+  return (Array.isArray(r) ? r : []).flatMap((g) => {
+    const o = obj(g);
+    const id = texto(o?.['id']);
+    if (!id || !id.endsWith('@g.us')) return [];
+    const membros = Number(o?.['size']);
+    return [{ id, nome: texto(o?.['subject']) ?? id, membros: Number.isFinite(membros) && membros > 0 ? membros : null }];
+  });
+}
+
 export type TipoMidiaEnvio = 'imagem' | 'video' | 'audio' | 'documento';
 
 /**

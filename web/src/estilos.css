@@ -1127,6 +1127,7 @@ textarea.entrada { resize: vertical; min-height: 72px; }
 }
 .visualizador-midia { position: relative; display: grid; place-items: center; min-height: 360px; background: #05080f; }
 .visualizador-midia video, .visualizador-midia img { display: block; max-width: 100%; max-height: calc(100vh - 48px); object-fit: contain; }
+.visualizador-midia .previa-meta { display: block; width: min(520px, 100%); height: min(780px, calc(100vh - 48px)); border: 0; background: #fff; }
 .aviso-video { position: absolute; left: 12px; right: 12px; bottom: 12px; padding: 10px 12px; border-radius: var(--r-sm); background: rgb(255 255 255 / 0.92); color: #101828; font-size: 13px; }
 .seta-visualizador {
   position: absolute; top: 50%; transform: translateY(-50%); width: 40px; height: 40px; border-radius: 50%; border: 0; cursor: pointer;
@@ -1164,6 +1165,7 @@ textarea.entrada { resize: vertical; min-height: 72px; }
   .visualizador-criativo { grid-template-columns: 1fr; overflow-y: auto; }
   .visualizador-midia { min-height: 240px; }
   .visualizador-midia video, .visualizador-midia img { max-height: 60vh; }
+  .visualizador-midia .previa-meta { height: 70vh; }
   .alterna-visao { margin-left: 0; }
 }
 @media (max-width: 560px) {
@@ -1186,3 +1188,28 @@ textarea.entrada { resize: vertical; min-height: 72px; }
 .barra-anuncios .abas { max-width: 100%; overflow-x: auto; scrollbar-width: none; padding-left: 0; }
 .barra-anuncios .abas::-webkit-scrollbar { display: none; }
 .anuncios-v2 > * { min-width: 0; }
+
+/* ───────── Relatório semanal de anúncios (agência) ───────── */
+.btn-relatorio { margin-left: auto; }
+.btn-relatorio + .alterna-visao { margin-left: 0; }
+.modal:has(.relatorio-semanal) { width: min(620px, 100%); }
+.relatorio-semanal, .escolher-grupo { padding: 14px 20px 20px; display: grid; gap: 12px; }
+.texto-relatorio { width: 100%; min-height: 340px; resize: vertical; padding: 12px 14px; font: 13.5px/1.55 var(--fonte); white-space: pre-wrap; height: auto; }
+.linha-relatorio { display: flex; justify-content: space-between; align-items: center; font-size: 12px; min-height: 32px; }
+.grupo-relatorio { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--linha); border-radius: var(--r-md); }
+.grupo-relatorio .rotulo-grupo { display: block; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--tinta-2); margin-bottom: 2px; }
+.aviso-relatorio { margin: 0; padding: 10px 12px; border-radius: var(--r-md); background: var(--ambar-fundo); color: var(--ambar); font-size: 13px; }
+.lista-grupos { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow: auto; border: 1px solid var(--linha); border-radius: var(--r-md); }
+.lista-grupos li + li { border-top: 1px solid var(--linha); }
+.lista-grupos button { width: 100%; display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: none; border: 0; text-align: left; cursor: pointer; color: inherit; font: inherit; }
+.lista-grupos button:hover:not(:disabled) { background: var(--azul-claro); }
+.lista-grupos button span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lista-grupos .selo-grupo { padding: 1px 8px; border-radius: 99px; background: var(--azul); color: #fff; font-size: 11px; }
+.vazio-grupos { padding: 14px 12px; font-size: 13px; }
+.grupo-manual summary { cursor: pointer; font-size: 13px; color: var(--tinta-2); }
+.grupo-manual form { display: flex; gap: 8px; margin-top: 8px; padding: 0; }
+.grupo-manual form .entrada { flex: 1; }
+@media (max-width: 760px) {
+  .btn-relatorio { margin-left: 0; }
+  .relatorio-semanal .rodape-modal { flex-wrap: wrap; }
+}

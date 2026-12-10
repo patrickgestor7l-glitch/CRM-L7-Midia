@@ -121,9 +121,10 @@ export function lerCorpo(req: IncomingMessage, maxBytes: number): Promise<{ text
 
 export const CABECALHOS_SEGURANCA: Record<string, string> = {
   'Content-Security-Policy':
-    // Imagens e vídeos dos criativos vêm direto do CDN do Meta (painel de anúncios).
+    // Imagens e vídeos dos criativos vêm direto do CDN do Meta (painel de anúncios);
+    // a prévia oficial do anúncio é um iframe de www.facebook.com.
     "default-src 'self'; img-src 'self' data: https://*.fbcdn.net https://*.cdninstagram.com https://*.fbsbx.com https://*.facebook.com; " +
-    "media-src 'self' https://*.fbcdn.net; style-src 'self' 'unsafe-inline'; font-src 'self'; " +
+    "media-src 'self' https://*.fbcdn.net; frame-src https://www.facebook.com; style-src 'self' 'unsafe-inline'; font-src 'self'; " +
     "connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'same-origin',

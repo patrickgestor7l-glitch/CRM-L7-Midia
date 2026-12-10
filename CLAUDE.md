@@ -56,7 +56,7 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
   foram preservados, então restyle se faz lá, sem mexer nas telas. **A
   hachura que marca o que é simulado é trava de honestidade do produto:
   não remova.** Proposta aprovada pelo Patrick antes de aplicar.
-- **272 testes de integração contra Postgres real, 0 falhas; 103
+- **275 testes de integração contra Postgres real, 0 falhas; 103
   unitários; 12/12 no e2e.** Rode `npm run verificar` antes de
   considerar qualquer entrega terminada. Dois bugs que faziam a
   verificação mentir já foram corrigidos (09/12/2026): o `spawn` do
@@ -270,6 +270,25 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
    perfil** são lidos por nome de ação que **ainda não foi visto numa conta real**
    (`/follow/`, `/profile_visit/`); sem o dado, o cartão some (nunca mostra 0
    inventado). Tudo testado só com Meta falso (mock).
+   **Vídeo dos criativos e relatório semanal (10/12/2026, aguardando deploy):**
+   no Patrick as prévias aparecem, mas o vídeo não tocava (o Meta não libera o
+   arquivo). Agora, sem o arquivo, o visualizador abre a **prévia oficial do
+   anúncio** (`/{anúncio}/previews`, formato Instagram e, se recusar, feed do
+   Facebook): iframe de `www.facebook.com/ads/api/preview_iframe.php`, único
+   endereço aceito (`urlPrevia`; CSP `frame-src https://www.facebook.com`).
+   **Relatório semanal** (botão em Anúncios, **só a agência**): últimos 7 dias
+   completos no fuso da empresa, no formato que a L7 manda ("Olá pessoal, segue
+   nosso relatório…", `server/servicos/relatorio-anuncios.ts`); texto editável,
+   "Copiar" e "Enviar no grupo". **Decisão do Patrick: sai do número de WhatsApp
+   da AGÊNCIA** (instância conectada no CRM da L7; a empresa da agência vem do
+   cookie `crm_agencia` dentro do cliente, nunca do corpo). Grupo por cliente em
+   `relatorio_anuncios_grupo` (só o `…@g.us`), escolhido na lista de grupos do
+   número da agência (`/group/fetchAllGroups`, só Evolution API) ou colado.
+   Linha sem dado não aparece. Leads = leads de formulário do Meta; sem eles, os
+   leads de anúncio do CRM. "Custo por visita" usa só o investimento das
+   campanhas que trouxeram visitas sem conversa/lead ("Campanha de Descoberta").
+   Prévia do vídeo, grupos e envio **testados só com mock**. Migração 0021; rotas
+   `GET /api/anuncios/relatorio{,/grupos}`, `POST /api/anuncios/relatorio/{grupo,enviar}`.
    **Automações de mensagem (10/12/2026, aguardando deploy):** tela
    **Automações** (admin/supervisor). Cinco tipos, todos opcionais, criados
    DESLIGADOS e 100% editáveis (decisão do Patrick: nada engessado): lembrete de
@@ -390,14 +409,14 @@ npm run demo             # roda local, Postgres embutido, dados de demo
 npm run demo:reset       # idem, zerando os dados
 npm run typecheck        # tsc --noEmit (backend + frontend)
 npm run test:unit        # testes unitários
-npm run test:integracao  # 272 testes contra Postgres real — rode sempre
+npm run test:integracao  # 275 testes contra Postgres real — rode sempre
 npm run test:e2e         # roteiro no Chromium
 npm run verificar        # typecheck + test + e2e — rode antes de entregar
 ```
 
 ### Antes de qualquer entrega
 1. `npm run typecheck` limpo.
-2. `npm run test:integracao` verde (272 testes hoje — se você adicionar
+2. `npm run test:integracao` verde (275 testes hoje — se você adicionar
    funcionalidade, adicione teste; se o número cair, pare e investigue).
 3. Se mudou frontend: `npx vite build web --emptyOutDir` sem erro.
 4. Revisar `git diff` antes de commitar — nenhum `.env`, nenhum token.

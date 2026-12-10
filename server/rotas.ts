@@ -5,7 +5,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import type { Papel, PermissoesDTO, SessaoDTO } from './compartilhado/tipos.ts';
+import type { GrupoWhatsAppDTO, Papel, PermissoesDTO, RelatorioAnunciosDTO, SessaoDTO } from './compartilhado/tipos.ts';
 import { comTenant, type ContextoTenant } from './db/conexao.ts';
 import { ErroHttp, Roteador, type Ctx, type Resposta } from './http/roteador.ts';
 import {
@@ -41,13 +41,19 @@ import { ingerirEvento } from './servicos/ingestao.ts';
 import { cutucarEnvio } from './servicos/envio.ts';
 import { exigirTelefone } from './servicos/contatos.ts';
 import {
-  cadastrarInstancia, conectarWhatsApp, desconectarWhatsApp, listarInstancias,
+  cadastrarInstancia, conectarWhatsApp, desconectarWhatsApp, instanciaConectada, listarInstancias,
   qrcodeWhatsApp, reconectarWhatsApp, removerInstancia, statusWhatsApp,
 } from './servicos/instancias.ts';
 import type { ConfigUazapi } from './servicos/uazapi-client.ts';
 import type { ConfigEvolutionGo } from './integracao/evolution-go/cliente.ts';
 import type { ConfigEvolutionApi } from './integracao/evolution-api/cliente.ts';
-import { algumProvedorConfigurado, type ConfigProvedores, type Provedor } from './servicos/provedores.ts';
+import {
+  algumProvedorConfigurado, enviarTextoProvedor, listarGruposProvedor, RecursoNaoSuportado, type ConfigProvedores, type Provedor,
+} from './servicos/provedores.ts';
+import {
+  fusoDaEmpresa, grupoDoRelatorio, nomeDoCliente, registrarEnvioDoRelatorio, salvarGrupoDoRelatorio, textoRelatorio, ultimos7Dias,
+} from './servicos/relatorio-anuncios.ts';
+import { log } from './lib/logger.ts';
 import {
   arquivoDaMensagem, exibivel, fotoDoContato, LIMITE_ENVIO_BYTES, mimeBase, miniaturaDaMensagem, type Arquivo,
 } from './servicos/midia.ts';
@@ -324,6 +330,100 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
     const agencia = Boolean(await sessaoDeSuporte(c.sessao!.tokenHash)) || await ehOperador(ctx.usuarioId!);
     const visao = agencia && c.url.searchParams.get('como') !== 'cliente' ? 'agencia' as const : 'cliente' as const;
     return { corpo: await comTenant(ctx, (db) => painelAnuncios(db, de, ate, o.chaveMestra ?? null, o.meta ?? META_PADRAO, ctx.empresaId!, visao)) };
+  });
+
+  // ───────────── Relatório semanal de anúncios (só a agência) ─────────────
+  // Sai do número de WhatsApp da AGÊNCIA (decisão do Patrick) para o grupo do
+  // cliente. A empresa da agência vem da sessão da agência guardada no cookie
+  // (dentro de um cliente) ou da própria sessão do operador — nunca do corpo.
+
+  async function contextoDaAgencia(c: Ctx): Promise<ContextoTenant | null> {
+    const ctx = ctxDe(c);
+    if (await sessaoDeSuporte(c.sessao!.tokenHash)) {
+      const guardada = c.cookies[COOKIE_AGENCIA];
+      const s = guardada && guardada.length <= 200 ? await validarSessao(guardada) : null;
+      return s && (await ehOperador(s.usuarioId)) ? { empresaId: s.empresaId, usuarioId: s.usuarioId } : null;
+    }
+    return (await ehOperador(ctx.usuarioId!)) ? ctx : null;
+  }
+  async function exigirAgencia(c: Ctx): Promise<ContextoTenant> {
+    const a = await contextoDaAgencia(c);
+    if (!a) throw new ErroHttp(403, 'sem_permissao', 'Só a agência gera e envia o relatório semanal.');
+    return a;
+  }
+  async function whatsappDaAgencia(agencia: ContextoTenant) {
+    const cfg = provedoresAtuais();
+    if (!algumProvedorConfigurado(cfg) || !o.chaveMestra) {
+      throw new ErroHttp(409, 'agencia_sem_whatsapp', 'O servidor não tem WhatsApp configurado para enviar.');
+    }
+    const chave = o.chaveMestra;
+    return { cfg, cred: await comTenant(agencia, (db) => instanciaConectada(db, cfg, chave)) };
+  }
+
+  r.get('/api/anuncios/relatorio', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'gerar o relatório de anúncios');
+    const agencia = await exigirAgencia(c);
+    const { de, ate } = await comTenant(ctx, async (db) => ultimos7Dias(await fusoDaEmpresa(db)));
+    const base = await comTenant(ctx, async (db) => {
+      const p = await painelAnuncios(db, de, ate, o.chaveMestra ?? null, o.meta ?? META_PADRAO, ctx.empresaId!, 'agencia');
+      const g = await grupoDoRelatorio(db);
+      return { texto: textoRelatorio(p, await nomeDoCliente(db)), grupo: g && { jid: g.jid, nome: g.nome }, ultimoEnvioEm: g?.ultimoEnvioEm ?? null };
+    });
+    let motivo: string | null = null;
+    try { await whatsappDaAgencia(agencia); } catch (e) {
+      motivo = e instanceof ErroHttp ? e.message : 'Não deu para conferir o WhatsApp da agência agora.';
+    }
+    const corpo: RelatorioAnunciosDTO = { ...base, de, ate, envioDisponivel: motivo == null, motivoSemEnvio: motivo };
+    return { corpo };
+  });
+
+  r.get('/api/anuncios/relatorio/grupos', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'escolher o grupo do relatório');
+    const { cfg, cred } = await whatsappDaAgencia(await exigirAgencia(c));
+    try {
+      const grupos: GrupoWhatsAppDTO[] = (await listarGruposProvedor(cred.provedor, cfg, cred))
+        .sort((x, y) => x.nome.localeCompare(y.nome, 'pt-BR'));
+      return { corpo: grupos };
+    } catch (e) {
+      if (e instanceof RecursoNaoSuportado) {
+        throw new ErroHttp(422, 'sem_lista_grupos', 'Este provedor de WhatsApp não lista os grupos. Cole o identificador do grupo (termina em @g.us).');
+      }
+      log.warn('relatorio de anuncios: falha ao listar grupos', { status: (e as { statusCode?: number }).statusCode ?? null });
+      throw new ErroHttp(502, 'whatsapp_falhou', 'O servidor do WhatsApp não devolveu a lista de grupos. Tente de novo em instantes.');
+    }
+  });
+
+  r.post('/api/anuncios/relatorio/grupo', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'escolher o grupo do relatório');
+    await exigirAgencia(c);
+    const d = z.object({
+      jid: z.string().trim().max(80).nullable(),
+      nome: z.string().trim().max(200).nullable().optional(),
+    }).strict().parse(c.corpo);
+    await comTenant(ctx, (db) => salvarGrupoDoRelatorio(db, { jid: d.jid || null, nome: d.nome ?? null }));
+    return { status: 204 };
+  });
+
+  r.post('/api/anuncios/relatorio/enviar', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'enviar o relatório de anúncios');
+    const agencia = await exigirAgencia(c);
+    const d = z.object({ texto: z.string().trim().min(1, 'O relatório está vazio.').max(4000, 'O relatório passou de 4.000 caracteres.') }).strict().parse(c.corpo);
+    const g = await comTenant(ctx, grupoDoRelatorio);
+    if (!g) throw new ErroHttp(422, 'sem_grupo', 'Escolha o grupo do cliente antes de enviar.');
+    const { cfg, cred } = await whatsappDaAgencia(agencia);
+    try {
+      await enviarTextoProvedor(cred.provedor, cfg, cred, { numero: g.jid, texto: d.texto });
+    } catch (e) {
+      log.warn('relatorio de anuncios: envio falhou', { status: (e as { statusCode?: number }).statusCode ?? null });
+      throw new ErroHttp(502, 'envio_falhou', 'O WhatsApp não aceitou o envio. Confira se o número da agência está no grupo e tente de novo.');
+    }
+    await comTenant(ctx, registrarEnvioDoRelatorio);
+    log.info('relatorio de anuncios enviado ao grupo', { empresa: ctx.empresaId });
+    return { status: 204 };
   });
 
   r.post('/api/plataforma/clientes/:id/acessar', async (c) => {

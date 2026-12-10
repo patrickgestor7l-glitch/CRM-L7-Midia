@@ -7,8 +7,11 @@
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
-import { criarBancoTeste, subirApi, type ApiTeste, type BancoTeste, type Cliente } from './ambiente.ts';
-import { metricas, normalizarConta } from '../../server/servicos/anuncios-meta.ts';
+import { CHAVE_MESTRA_TESTE, criarBancoTeste, subirApi, type ApiTeste, type BancoTeste, type Cliente } from './ambiente.ts';
+import { metricas, normalizarConta, urlPrevia } from '../../server/servicos/anuncios-meta.ts';
+import { textoRelatorio, ultimos7Dias } from '../../server/servicos/relatorio-anuncios.ts';
+import { cifrarCredencial } from '../../server/lib/crypto.ts';
+import type { AnunciosMetaDTO, MetricasAnuncioDTO } from '../../server/compartilhado/tipos.ts';
 import { SENHA_DEMO } from '../../seed/demo.ts';
 
 const TOKEN = 'EAAtesteTokenAnuncios1234567890abcdef';
@@ -18,6 +21,8 @@ let agencia: Cliente;
 let patricia: Cliente;
 let bruno: Cliente;
 let mock: Server;
+let evo: Server;
+const pedidosEvo: { caminho: string; apikey: string | undefined; corpo: Record<string, unknown> }[] = [];
 const pedidos: { caminho: string; params: URLSearchParams; auth: string | undefined }[] = [];
 let erroMeta: { status: number; corpo: unknown } | null = null;
 let recusarCamposCompletos = false;
@@ -38,6 +43,11 @@ before(async () => {
     if (p === 'act_123456789') return enviar({ id: 'act_123456789', name: 'Conta Aurora', currency: 'BRL' });
     // Como o Meta real hoje: "ids=" foi descontinuado.
     if (q.has('ids')) return enviar({ error: { code: 100, message: 'The ids query parameter is deprecated in v26.0+.' } }, 400);
+    // Prévia oficial: o formato do Instagram é recusado (anúncio só no Facebook) → plano B.
+    if (p === 'ad2/previews') {
+      if (q.get('ad_format') === 'INSTAGRAM_STANDARD') return enviar({ error: { code: 100, message: 'Invalid ad format' } }, 400);
+      return enviar({ data: [{ body: '<iframe src="https://www.facebook.com/ads/api/preview_iframe.php?d=AQ123&amp;t=AQ456" width="540" height="690" scrolling="yes" style="border: none;"></iframe>' }] });
+    }
     if (p === 'ad1') return enviar({ effective_status: 'ACTIVE', creative: { id: 'cr1' } });
     if (p === 'ad2') return enviar({ effective_status: 'ACTIVE', creative: { id: 'cr2' } });
     if (p === 'cr1' || p === 'cr2') {
@@ -83,6 +93,25 @@ before(async () => {
     return enviar({ data: [{ spend: '80.00', impressions: '9000', reach: '5000', inline_link_clicks: '60', actions: acoes(6) }] });
   });
   await new Promise<void>((r) => mock.listen(0, r));
+  // Evolution API FALSA para o número da agência (grupos e envio de texto).
+  evo = createServer((req, res) => {
+    let dados = '';
+    req.on('data', (c) => { dados += c; });
+    req.on('end', () => {
+      const u = new URL(req.url ?? '/', 'http://x');
+      pedidosEvo.push({ caminho: u.pathname, apikey: req.headers['apikey'] as string | undefined, corpo: dados ? JSON.parse(dados) : {} });
+      res.writeHead(u.pathname.startsWith('/message/') ? 201 : 200, { 'content-type': 'application/json' });
+      if (u.pathname === '/group/fetchAllGroups/crm-l7-agencia') {
+        return res.end(JSON.stringify([
+          { id: '120363111111111111@g.us', subject: 'L7 + Clínica Aurora', size: 5 },
+          { id: '120363222222222222@g.us', subject: 'Equipe L7', size: 3 },
+          { id: '5511999999999@s.whatsapp.net', subject: 'não é grupo' },
+        ]));
+      }
+      res.end(JSON.stringify({ key: { id: 'EVREL1', fromMe: true } }));
+    });
+  });
+  await new Promise<void>((r) => evo.listen(0, r));
   b = await criarBancoTeste('exclusao_marca_anuncios');
   api = await subirApi(b);
   api.opcoes.meta = { graphUrl: `http://127.0.0.1:${(mock.address() as { port: number }).port}`, versao: 'v25.0' };
@@ -95,6 +124,8 @@ after(async () => {
   await api.fechar();
   await b.fechar();
   await new Promise<void>((r) => mock.close(() => r()));
+  evo.closeAllConnections();
+  await new Promise<void>((r) => evo.close(() => r()));
 });
 
 /** Navegador mínimo com pote de cookies (para o acesso de suporte da agência). */
@@ -277,6 +308,10 @@ describe('painel de anúncios do Meta', () => {
     assert.equal(video.imagemUrl, 'https://scontent.xx.fbcdn.net/capa.jpg');
     assert.equal(video.linkPublicacao, 'https://www.instagram.com/p/abc/');
     assert.equal(video.metricas.reproducoesVideo, 900);
+    // Prévia oficial do Meta (plano B: feed do Facebook), com &amp; desfeito.
+    assert.equal(video.previaUrl, 'https://www.facebook.com/ads/api/preview_iframe.php?d=AQ123&t=AQ456');
+    assert.equal(foto.previaUrl, null);
+    assert.ok(!pedidos.some((x) => x.caminho.endsWith('ad1/previews')), 'foto não pede prévia de vídeo');
     assert.equal(foto.tipo, 'imagem');
     assert.equal(foto.texto, 'Agende já');
     assert.ok(!JSON.stringify(p).includes(TOKEN));
@@ -322,6 +357,110 @@ describe('painel de anúncios do Meta', () => {
     const tentativa = await patricia.get('/api/anuncios?de=2026-12-01&ate=2026-12-07&como=agencia');
     assert.equal(tentativa.corpo.visao, 'cliente');
     assert.equal(tentativa.corpo.anterior, null);
+  });
+
+  test('prévia: só aceita o iframe de www.facebook.com/ads/api/preview_iframe.php', () => {
+    const corpo = (src: string) => ({ data: [{ body: `<iframe src="${src}"></iframe>` }] });
+    assert.equal(urlPrevia(corpo('https://www.facebook.com/ads/api/preview_iframe.php?d=1')), 'https://www.facebook.com/ads/api/preview_iframe.php?d=1');
+    assert.equal(urlPrevia(corpo('https://evil.example.com/ads/api/preview_iframe.php?d=1')), null);
+    assert.equal(urlPrevia(corpo('https://www.facebook.com/login.php')), null);
+    assert.equal(urlPrevia(corpo('http://www.facebook.com/ads/api/preview_iframe.php')), null);
+    assert.equal(urlPrevia({}), null);
+  });
+
+  test('relatório semanal: texto no formato da L7, sem linha vazia de dado', () => {
+    const m = (x: Partial<MetricasAnuncioDTO>): MetricasAnuncioDTO => ({
+      investimentoCents: 0, impressoes: 0, alcance: 0, frequencia: null, cliquesLink: 0, ctrPct: null, cpcCents: null, cpmCents: null,
+      conversas: 0, leadsMeta: 0, comprasMeta: 0, valorComprasMetaCents: 0, cliques: 0, visitasPerfil: null, seguidores: null, reproducoesVideo: 0, ...x,
+    });
+    const p = {
+      de: '2026-11-20', ate: '2026-11-26', conta: { id: 'act_1', nome: 'x', moeda: 'BRL' },
+      atual: m({ investimentoCents: 239500, alcance: 95331, impressoes: 284563, frequencia: 2.99, leadsMeta: 22, cpmCents: 842,
+        cliquesLink: 4462, ctrPct: 1.64, cpcCents: 54, conversas: 33, visitasPerfil: 4305, seguidores: 400 }),
+      campanhas: [
+        { id: 'c1', nome: 'Mensagens', status: 'ACTIVE', ...m({ investimentoCents: 62995, conversas: 33, leadsMeta: 22, visitasPerfil: 0 }) },
+        { id: 'c2', nome: '[DESC] Perfil', status: 'ACTIVE', ...m({ investimentoCents: 176505, visitasPerfil: 4305 }) },
+      ],
+      crm: { leadsAnuncio: 0, leadsTotal: 0, vendasAnuncio: 0, receitaAnuncioCents: 0 },
+    } as unknown as AnunciosMetaDTO;
+    assert.equal(textoRelatorio(p, 'Dra. Damares'), [
+      'Olá pessoal, segue nosso relatório:', '',
+      '📌 Relatório Semanal – Dra. Damares', '📆 Período: 20/11 a 26/11', '',
+      '📌 Investimento total: R$ 2.395,00', '📌 Alcance: 95.331', '📌 Impressões: 284.563', '📌 Frequência: 2,99',
+      '📌 Leads: 22', '📌 Custo por lead: R$ 108,86', '📌 CPM médio: R$ 8,42', '📌 Cliques no link: 4.462',
+      '📌 CTR médio: 1,64%', '📌 CPC médio: R$ 0,54', '📌 Conversas iniciadas (WhatsApp): 33', '📌 Custo por conversa: R$ 72,58',
+      '📌 Campanha de Descoberta', '📌 Visitas ao perfil: 4.305', '📌 Custo por visita: R$ 0,41', '📌 Novos seguidores geral: 400',
+    ].join('\n'));
+    // Conta só de WhatsApp, sem perfil: nada de leads, visitas ou seguidores inventados.
+    const so = { ...p, atual: m({ investimentoCents: 10000, alcance: 10, impressoes: 100, conversas: 4, cpmCents: 100000 }), campanhas: [] } as AnunciosMetaDTO;
+    const t = textoRelatorio(so, 'X');
+    assert.match(t, /Custo por conversa: R\$ 25,00/);
+    assert.doesNotMatch(t, /Leads|Visitas|seguidores|Descoberta|Cliques/);
+    // Últimos 7 dias completos, no fuso da empresa (às 01h UTC ainda é "ontem" em São Paulo).
+    assert.deepEqual(ultimos7Dias('America/Sao_Paulo', new Date('2026-12-10T01:00:00Z')), { de: '2026-12-02', ate: '2026-12-08' });
+  });
+
+  test('relatório semanal: só a agência gera; envia do número da agência para o grupo do cliente', async () => {
+    // Cliente (admin da Aurora) não gera nem envia.
+    assert.equal((await patricia.get('/api/anuncios/relatorio')).status, 403);
+    assert.equal((await patricia.post('/api/anuncios/relatorio/enviar', { texto: 'oi' })).status, 403);
+    assert.equal((await patricia.post('/api/anuncios/relatorio/grupo', { jid: '120363111111111111@g.us' })).status, 403);
+
+    const nav = navegador();
+    assert.equal((await nav.post('/api/sessao', { email: 'agencia@l7.demo', senha: SENHA_DEMO })).status, 204);
+    const lista = (await nav.get('/api/plataforma/clientes')).corpo as { id: string; nome: string; daAgencia: boolean }[];
+    const aurora = lista.find((c) => c.nome === 'Clínica Aurora Estética')!;
+    const propria = lista.find((c) => c.daAgencia)!;
+    assert.equal((await nav.post(`/api/plataforma/clientes/${aurora.id}/acessar`)).status, 204);
+
+    // Sem WhatsApp da agência conectado: gera o texto, mas avisa que não dá para enviar.
+    api.opcoes.evolutionApi = { serverUrl: `http://127.0.0.1:${(evo.address() as { port: number }).port}`, apiKey: 'global' };
+    let r = await nav.get('/api/anuncios/relatorio');
+    assert.equal(r.status, 200, JSON.stringify(r.corpo));
+    assert.match(r.corpo.texto, /^Olá pessoal, segue nosso relatório:\n\n📌 Relatório Semanal – .+\n📆 Período: \d\d\/\d\d a \d\d\/\d\d\n/);
+    assert.match(r.corpo.texto, /📌 Investimento total: R\$ 80,00/);
+    assert.match(r.corpo.texto, /📌 Custo por conversa: R\$ 13,33/);
+    assert.equal(r.corpo.grupo, null);
+    assert.equal(r.corpo.envioDisponivel, false);
+    assert.match(r.corpo.motivoSemEnvio, /WhatsApp da agência/);
+    assert.equal((await nav.post('/api/anuncios/relatorio/enviar', { texto: 'oi' })).status, 422, 'sem grupo não envia');
+
+    // Conecta (no banco) o número da agência — na empresa da AGÊNCIA, não na do cliente.
+    await b.admin.query(
+      `INSERT INTO instancia_whatsapp (empresa_id, provedor, provedor_instancia_id, nome, numero, estado, status_conexao, token_cifrado)
+       VALUES ($1, 'evolution_api', 'crm-l7-agencia', 'L7', '5511900000000', 'ativa', 'conectado', $2)`,
+      [propria.id, cifrarCredencial('token-da-agencia', CHAVE_MESTRA_TESTE)]);
+    try {
+      const grupos = await nav.get('/api/anuncios/relatorio/grupos');
+      assert.equal(grupos.status, 200, JSON.stringify(grupos.corpo));
+      assert.deepEqual(grupos.corpo.map((g: { nome: string }) => g.nome), ['Equipe L7', 'L7 + Clínica Aurora']);
+      assert.equal(pedidosEvo.at(-1)!.apikey, 'token-da-agencia');
+
+      assert.equal((await nav.post('/api/anuncios/relatorio/grupo', { jid: '5511999999999@s.whatsapp.net' })).status, 422);
+      assert.equal((await nav.post('/api/anuncios/relatorio/grupo', { jid: '120363111111111111@g.us', nome: 'L7 + Clínica Aurora' })).status, 204);
+      r = await nav.get('/api/anuncios/relatorio');
+      assert.deepEqual(r.corpo.grupo, { jid: '120363111111111111@g.us', nome: 'L7 + Clínica Aurora' });
+      assert.equal(r.corpo.envioDisponivel, true);
+
+      const texto = `${r.corpo.texto}\n\nObs.: semana com feriado.`;
+      const env = await nav.post('/api/anuncios/relatorio/enviar', { texto });
+      assert.equal(env.status, 204, JSON.stringify(env.corpo));
+      const envio = pedidosEvo.at(-1)!;
+      assert.equal(envio.caminho, '/message/sendText/crm-l7-agencia');
+      assert.equal(envio.apikey, 'token-da-agencia');
+      assert.deepEqual(envio.corpo, { number: '120363111111111111@g.us', text: texto });
+      r = await nav.get('/api/anuncios/relatorio');
+      assert.ok(r.corpo.ultimoEnvioEm);
+
+      // O grupo fica gravado no cliente (RLS), não na agência.
+      const linhas = (await b.admin.query('SELECT empresa_id FROM relatorio_anuncios_grupo')).rows;
+      assert.deepEqual(linhas.map((l) => l.empresa_id), [aurora.id]);
+      // Nenhuma mensagem de grupo vira conversa no CRM da agência.
+      assert.equal(Number((await b.admin.query("SELECT count(*) FROM contato WHERE telefone_e164 LIKE '+120363%'")).rows[0].count), 0);
+    } finally {
+      await b.admin.query("DELETE FROM instancia_whatsapp WHERE provedor_instancia_id = 'crm-l7-agencia'");
+      api.opcoes.evolutionApi = undefined;
+    }
   });
 
   test('token vencido: mensagem clara, sem eco do token', async () => {

@@ -20,7 +20,7 @@ import {
 } from '../integracao/evolution-go/cliente.ts';
 import {
   baixarMidiaEvolutionApi, criarInstanciaEvolutionApi, enviarMidiaEvolutionApi, enviarTextoEvolutionApi,
-  estadoEvolutionApi, fotoPerfilEvolutionApi, numeroEvolutionApi, obterQrEvolutionApi, removerEvolutionApi,
+  estadoEvolutionApi, fotoPerfilEvolutionApi, listarGruposEvolutionApi, numeroEvolutionApi, obterQrEvolutionApi, removerEvolutionApi,
   type ArquivoBaixado, type ConfigEvolutionApi, type RefMidiaEvolutionApi, type TipoMidiaEnvio,
 } from '../integracao/evolution-api/cliente.ts';
 
@@ -239,6 +239,14 @@ export async function enviarMidiaProvedor(
   if (p !== 'evolution_api') throw new RecursoNaoSuportado('Enviar arquivo', p);
   const r = await enviarMidiaEvolutionApi(c.evolutionApi!, i.provedorInstanciaId, i.token, m);
   return { messageid: r.messageid, ref: r.ref as unknown as Record<string, unknown> | null };
+}
+
+/** Grupos do número conectado (para escolher o grupo do relatório). Só Evolution API por enquanto. */
+export async function listarGruposProvedor(
+  p: Provedor, c: ConfigProvedores, i: { token: string; provedorInstanciaId: string },
+): Promise<{ id: string; nome: string; membros: number | null }[]> {
+  if (p !== 'evolution_api') throw new RecursoNaoSuportado('Listar grupos', p);
+  return listarGruposEvolutionApi(c.evolutionApi!, i.provedorInstanciaId, i.token);
 }
 
 /** Vocabulário da Uazapi (e dos eventos já traduzidos) → vocabulário do CRM. */

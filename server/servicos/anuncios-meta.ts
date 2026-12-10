@@ -193,6 +193,22 @@ function urlPublicacao(v: unknown): string | null {
     return u.protocol === 'https:' && /(^|\.)(instagram\.com|facebook\.com|fb\.watch)$/.test(u.hostname) ? u.toString() : null;
   } catch { return null; }
 }
+/**
+ * Endereço do iframe de prévia que o Meta devolve em /{anúncio}/previews
+ * (`<iframe src="https://www.facebook.com/ads/api/preview_iframe.php?...">`).
+ * Só passa esse endereço exato do Facebook — a página só deixa abrir iframe dele.
+ */
+export function urlPrevia(resposta: unknown): string | null {
+  const dados = (resposta as { data?: { body?: unknown }[] } | undefined)?.data;
+  const corpo = Array.isArray(dados) ? dados[0]?.body : undefined;
+  if (typeof corpo !== 'string') return null;
+  const m = /src=["']([^"']+)["']/i.exec(corpo);
+  if (!m) return null;
+  try {
+    const u = new URL(m[1]!.replace(/&amp;/g, '&'));
+    return u.protocol === 'https:' && u.hostname === 'www.facebook.com' && u.pathname.startsWith('/ads/api/preview_iframe.php') ? u.toString() : null;
+  } catch { return null; }
+}
 const textoCurto = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
 
 /**
@@ -235,16 +251,18 @@ async function buscarCriativos(cfg: ConfigMeta, conta: string, intervalo: string
   };
   // O Meta não aceita mais "ids=" (vários objetos numa chamada): um pedido por
   // objeto, em paralelo (no máximo 8 anúncios, 8 criativos e 8 vídeos).
-  const porId = async (ids: string[], params: Record<string, string>, passo: string, plano?: Record<string, string>) => {
+  const porIdCaminho = async (ids: string[], caminho: (id: string) => string, params: Record<string, string>, passo: string, plano?: Record<string, string>) => {
     const pares = await Promise.all(ids.map(async (id) => {
-      const obj = await graphBruto(cfg, id, params, token).catch(async (e: unknown) => {
+      const obj = await graphBruto(cfg, caminho(id), params, token).catch(async (e: unknown) => {
         falhou(passo)(e);
-        return plano ? graphBruto(cfg, id, plano, token).catch(falhou(`${passo}-minimo`)) : {};
+        return plano ? graphBruto(cfg, caminho(id), plano, token).catch(falhou(`${passo}-minimo`)) : {};
       });
       return [id, obj] as const;
     }));
     return Object.fromEntries(pares) as Record<string, unknown>;
   };
+  const porId = (ids: string[], params: Record<string, string>, passo: string, plano?: Record<string, string>) =>
+    porIdCaminho(ids, (id) => id, params, passo, plano);
   const det = await porId(topo.map((a) => a.id), { fields: 'effective_status,creative{id}' }, 'anuncio');
   const idCriativo = (adId: string) => String(((det[adId] as Record<string, unknown> | undefined)?.['creative'] as Record<string, unknown> | undefined)?.['id'] ?? '') || null;
   const idsCriativos = [...new Set(topo.map((a) => idCriativo(a.id)).filter((v): v is string => Boolean(v)))];
@@ -264,6 +282,13 @@ async function buscarCriativos(cfg: ConfigMeta, conta: string, intervalo: string
   const vd = videos.length
     ? await porId(videos, { fields: 'source,picture,permalink_url' }, 'video')
     : {};
+  // Prévia oficial do anúncio (iframe do Meta): toca o vídeo mesmo quando o
+  // arquivo não é liberado. Só para anúncios de vídeo. Formato do Instagram;
+  // se o anúncio não roda lá, o do feed do Facebook.
+  const idsVideo = topo.filter((a) => videoDe(criativo(a.id)) || String(criativo(a.id)['object_type'] ?? '').toUpperCase() === 'VIDEO').map((a) => a.id);
+  const pv = idsVideo.length
+    ? await porIdCaminho(idsVideo, (id) => `${id}/previews`, { ad_format: 'INSTAGRAM_STANDARD' }, 'previa', { ad_format: 'MOBILE_FEED_STANDARD' })
+    : {};
 
   const lista = topo.map((a): CriativoAnuncioDTO => {
     const c = criativo(a.id);
@@ -281,6 +306,7 @@ async function buscarCriativos(cfg: ConfigMeta, conta: string, intervalo: string
         ?? urlMidia(c.asset_feed_spec?.images?.[0]?.url) ?? urlMidia(c.asset_feed_spec?.videos?.[0]?.thumbnail_url)
         ?? urlMidia(v?.['picture']) ?? urlMidia(c['thumbnail_url']),
       videoUrl: urlMidia(v?.['source']),
+      previaUrl: urlPrevia(pv[a.id]),
       linkPublicacao: urlPublicacao(c['instagram_permalink_url']) ?? urlPublicacao(v?.['permalink_url'] ? `https://www.facebook.com${String(v['permalink_url'])}` : null) ?? urlPublicacao(story),
       titulo: textoCurto(c['title'] ?? c.asset_feed_spec?.titles?.[0]?.text, 200), texto: textoCurto(c['body'] ?? c.asset_feed_spec?.bodies?.[0]?.text, 600),
       metricas: a.m,

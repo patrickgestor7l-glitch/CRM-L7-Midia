@@ -13,12 +13,12 @@
  * Só administração/supervisão (valores financeiros — F-05).
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { AnunciosMetaDTO, CriativoAnuncioDTO, MetricasAnuncioDTO } from '../../../server/compartilhado/tipos.ts';
+import type { AnunciosMetaDTO, CriativoAnuncioDTO, GrupoWhatsAppDTO, MetricasAnuncioDTO, RelatorioAnunciosDTO } from '../../../server/compartilhado/tipos.ts';
 import { api, ErroApi } from '../lib/api.ts';
 import { useCarga } from '../lib/dados.ts';
 import { definirParametro, navegar, useLocal } from '../lib/navegacao.ts';
 import { tempoRelativo } from '../lib/formato.ts';
-import { Carregando, Falha } from '../componentes/base.tsx';
+import { Carregando, Falha, Modal, useAviso } from '../componentes/base.tsx';
 import { useApoio } from '../componentes/contexto.tsx';
 import { PRESETS, dataCurta, intervalo, type Preset } from './Resultados.tsx';
 
@@ -52,6 +52,7 @@ export function Anuncios() {
   const carga = useCarga(() => api.get<AnunciosMetaDTO>(`/api/anuncios?de=${de}&ate=${ate}${comoCliente ? '&como=cliente' : ''}`), [de, ate, comoCliente]);
   const ehAgencia = Boolean(sessao.suporte || sessao.operador);
   const naoConectado = carga.erro instanceof ErroApi && carga.erro.status === 409;
+  const [relatorio, setRelatorio] = useState(false);
 
   return (
     <div className="pagina anuncios-v2">
@@ -71,6 +72,9 @@ export function Anuncios() {
             <input type="date" className="entrada" aria-label="Até" value={ate} min={de} onChange={(e) => e.target.value && definirParametro('ate', e.target.value)} />
           </span>
         )}
+        {ehAgencia && !naoConectado && (
+          <button type="button" className="btn btn-primario btn-relatorio" onClick={() => setRelatorio(true)}>Relatório semanal</button>
+        )}
         {ehAgencia && (
           <div className="segmentado alterna-visao" role="radiogroup" aria-label="Visão do painel">
             <button type="button" role="radio" aria-checked={!comoCliente} onClick={() => definirParametro('como', null)}>Análise da agência</button>
@@ -89,7 +93,163 @@ export function Anuncios() {
       ) : carga.erro && !carga.dados ? <Falha erro={carga.erro} tentar={() => void carga.recarregar()} />
         : !carga.dados ? <Carregando linhas={6} />
           : <Painel p={carga.dados} />}
+      {relatorio && <RelatorioSemanal fechar={() => setRelatorio(false)} />}
     </div>
+  );
+}
+
+// ─────────────────────────── Relatório semanal (agência) ───────────────────────────
+
+/**
+ * Relatório dos últimos 7 dias no formato que a L7 manda aos clientes. O texto
+ * é editável; dá para copiar ou mandar direto no grupo do cliente (sai do
+ * número de WhatsApp da agência). Só a agência vê.
+ */
+function RelatorioSemanal({ fechar }: { fechar: () => void }) {
+  const avisar = useAviso();
+  const carga = useCarga(() => api.get<RelatorioAnunciosDTO>('/api/anuncios/relatorio'), []);
+  const [texto, setTexto] = useState<string | null>(null);
+  const [escolhendo, setEscolhendo] = useState(false);
+  const [confirmar, setConfirmar] = useState(false);
+  const [enviando, setEnviando] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+  const r = carga.dados;
+  useEffect(() => { if (r && texto == null) setTexto(r.texto); }, [r]);
+  useEffect(() => setConfirmar(false), [texto]);
+
+  async function copiar() {
+    if (!texto) return;
+    try {
+      await navigator.clipboard.writeText(texto);
+    } catch {
+      // Navegador sem permissão de área de transferência: seleciona para Ctrl+C.
+      const t = document.getElementById('texto-relatorio') as HTMLTextAreaElement | null;
+      t?.select();
+      document.execCommand('copy');
+    }
+    avisar('Relatório copiado');
+  }
+
+  async function enviar() {
+    if (!texto?.trim() || !r?.grupo) return;
+    if (!confirmar) { setConfirmar(true); return; }
+    setEnviando(true); setErro(null);
+    try {
+      await api.post('/api/anuncios/relatorio/enviar', { texto });
+      avisar(`Relatório enviado no grupo ${r.grupo.nome ?? ''}`.trim());
+      fechar();
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Não foi possível enviar.');
+      setConfirmar(false);
+    } finally { setEnviando(false); }
+  }
+
+  return (
+    <Modal titulo="Relatório semanal" fechar={fechar}
+      descricao={r ? <>Últimos 7 dias: {dataCurta(r.de)} a {dataCurta(r.ate)}. Edite à vontade antes de copiar ou enviar.</> : 'Buscando os números no Meta…'}>
+      <div className="relatorio-semanal">
+        {carga.erro && !r ? <Falha erro={carga.erro} tentar={() => void carga.recarregar()} />
+          : !r || texto == null ? <Carregando linhas={8} />
+            : (
+              <>
+                <textarea id="texto-relatorio" className="entrada texto-relatorio" value={texto} onChange={(e) => setTexto(e.target.value)}
+                  rows={18} maxLength={4000} spellCheck aria-label="Texto do relatório" />
+                <div className="linha-relatorio mudo">
+                  <span>{texto.length.toLocaleString('pt-BR')} / 4.000</span>
+                  {texto !== r.texto && <button type="button" className="btn btn-fantasma btn-pequeno" onClick={() => setTexto(r.texto)}>Desfazer edições</button>}
+                </div>
+
+                <div className="grupo-relatorio">
+                  <div>
+                    <span className="rotulo-grupo">Grupo do cliente</span>
+                    {r.grupo
+                      ? <strong>{r.grupo.nome ?? r.grupo.jid}</strong>
+                      : <span className="mudo">Nenhum grupo escolhido ainda</span>}
+                    {r.ultimoEnvioEm && <small className="mudo"> · último envio {tempoRelativo(r.ultimoEnvioEm)}</small>}
+                  </div>
+                  <button type="button" className="btn btn-pequeno" onClick={() => setEscolhendo(true)}>{r.grupo ? 'Trocar grupo' : 'Escolher grupo'}</button>
+                </div>
+                {!r.envioDisponivel && r.motivoSemEnvio && <p className="aviso-relatorio">{r.motivoSemEnvio}</p>}
+                {erro && <div className="alerta alerta-erro" role="alert">{erro}</div>}
+
+                <div className="rodape-modal">
+                  <button type="button" className="btn" onClick={fechar}>Fechar</button>
+                  <button type="button" className="btn" onClick={() => void copiar()} disabled={!texto.trim()}>Copiar</button>
+                  <button type="button" className={confirmar ? 'btn btn-sucesso' : 'btn btn-primario'} onClick={() => void enviar()}
+                    disabled={enviando || !texto.trim() || !r.grupo || !r.envioDisponivel}
+                    title={!r.grupo ? 'Escolha o grupo do cliente primeiro' : undefined}>
+                    {enviando ? 'Enviando…' : confirmar ? `Confirmar envio em "${r.grupo?.nome ?? 'grupo'}"` : 'Enviar no grupo'}
+                  </button>
+                </div>
+              </>
+            )}
+      </div>
+      {escolhendo && r && (
+        <EscolherGrupo atual={r.grupo?.jid ?? null} fechar={() => setEscolhendo(false)}
+          aoSalvar={() => { setEscolhendo(false); void carga.recarregar(); }} />
+      )}
+    </Modal>
+  );
+}
+
+function EscolherGrupo({ atual, fechar, aoSalvar }: { atual: string | null; fechar: () => void; aoSalvar: () => void }) {
+  const avisar = useAviso();
+  const grupos = useCarga(() => api.get<GrupoWhatsAppDTO[]>('/api/anuncios/relatorio/grupos'), []);
+  const [busca, setBusca] = useState('');
+  const [manual, setManual] = useState('');
+  const [salvando, setSalvando] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+  const termo = busca.trim().toLowerCase();
+  const lista = (grupos.dados ?? []).filter((g) => !termo || g.nome.toLowerCase().includes(termo));
+
+  async function salvar(jid: string | null, nome: string | null) {
+    setSalvando(true); setErro(null);
+    try {
+      await api.post('/api/anuncios/relatorio/grupo', { jid, nome });
+      avisar(jid ? 'Grupo do cliente salvo' : 'Grupo removido');
+      aoSalvar();
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Não foi possível salvar.');
+    } finally { setSalvando(false); }
+  }
+
+  return (
+    <Modal titulo="Grupo do cliente" fechar={fechar}
+      descricao="Grupos de que o número da agência participa. O relatório deste cliente vai sempre para o grupo escolhido.">
+      <div className="escolher-grupo">
+        {grupos.erro ? <p className="aviso-relatorio">{grupos.erro.message}</p>
+          : !grupos.dados ? <Carregando linhas={4} />
+            : (
+              <>
+                <input className="entrada" type="search" placeholder="Buscar grupo pelo nome" value={busca} onChange={(e) => setBusca(e.target.value)} autoFocus />
+                <ul className="lista-grupos">
+                  {lista.map((g) => (
+                    <li key={g.id}>
+                      <button type="button" disabled={salvando} aria-current={g.id === atual} onClick={() => void salvar(g.id, g.nome)}>
+                        <span>{g.nome}</span>
+                        {g.membros != null && <small className="mudo">{g.membros} participantes</small>}
+                        {g.id === atual && <small className="selo-grupo">atual</small>}
+                      </button>
+                    </li>
+                  ))}
+                  {!lista.length && <li className="mudo vazio-grupos">Nenhum grupo encontrado.</li>}
+                </ul>
+              </>
+            )}
+        <details className="grupo-manual" open={Boolean(grupos.erro)}>
+          <summary>Colar o identificador do grupo</summary>
+          <form onSubmit={(e) => { e.preventDefault(); void salvar(manual.trim(), null); }}>
+            <input className="entrada" placeholder="120363000000000000@g.us" value={manual} onChange={(e) => setManual(e.target.value)} />
+            <button className="btn btn-pequeno" disabled={salvando || !manual.trim()}>Salvar</button>
+          </form>
+        </details>
+        {erro && <div className="alerta alerta-erro" role="alert">{erro}</div>}
+        <div className="rodape-modal">
+          {atual && <button type="button" className="btn btn-fantasma" disabled={salvando} onClick={() => void salvar(null, null)}>Remover grupo</button>}
+          <button type="button" className="btn" onClick={fechar}>Fechar</button>
+        </div>
+      </div>
+    </Modal>
   );
 }
 
@@ -422,10 +582,14 @@ function VisualizadorCriativo({ lista, indice, mudar, fechar, moeda, nome }: {
         <div className="visualizador-midia">
           {c.tipo === 'video' && c.videoUrl && !falhou ? (
             <video key={c.id} src={c.videoUrl} poster={c.imagemUrl ?? undefined} controls autoPlay playsInline onError={() => setFalhou(true)} />
+          ) : c.tipo === 'video' && c.previaUrl ? (
+            // Prévia oficial do Meta: toca o vídeo mesmo sem o arquivo liberado.
+            <iframe key={c.id} className="previa-meta" src={c.previaUrl} title={`Prévia do anúncio ${c.nome}`}
+              allow="autoplay; encrypted-media; picture-in-picture; fullscreen" referrerPolicy="no-referrer" />
           ) : c.imagemUrl ? (
             <img src={c.imagemUrl} alt={c.titulo ?? c.nome} referrerPolicy="no-referrer" />
           ) : <span className="criativo-sem-imagem">Sem prévia disponível</span>}
-          {c.tipo === 'video' && (!c.videoUrl || falhou) && (
+          {c.tipo === 'video' && (!c.videoUrl || falhou) && !c.previaUrl && (
             <div className="aviso-video">
               O Meta não liberou o arquivo do vídeo para tocar aqui.
               {c.linkPublicacao && <> <a href={c.linkPublicacao} target="_blank" rel="noopener noreferrer">Assistir na publicação ↗</a></>}

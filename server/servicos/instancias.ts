@@ -93,6 +93,20 @@ function credenciaisDaInstancia(inst: Record<string, unknown>, cfgs: ConfigProve
   };
 }
 
+/**
+ * Credenciais do WhatsApp CONECTADO desta empresa, para um envio avulso (ex.:
+ * relatório de anúncios saindo do número da agência). Sem número conectado,
+ * recusa com mensagem clara — nunca finge que enviou.
+ */
+export async function instanciaConectada(c: Cliente, cfgs: ConfigProvedores, chaveMestra: Buffer) {
+  const inst = await obterInstanciaAtiva(c);
+  if (!inst || inst['status_conexao'] !== 'conectado') {
+    throw new ErroHttp(409, 'agencia_sem_whatsapp',
+      'O WhatsApp da agência não está conectado. No CRM da agência (Voltar ao painel), conecte o número em Configurações → WhatsApp.');
+  }
+  return credenciaisDaInstancia(inst, cfgs, chaveMestra);
+}
+
 function urlDoWebhook(baseUrl: string, instanciaId: string, segredo: string): string {
   return `${baseUrl.replace(/\/$/, '')}/webhooks/whatsapp/${instanciaId}/${segredo}`;
 }
