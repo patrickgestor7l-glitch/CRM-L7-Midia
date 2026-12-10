@@ -18,6 +18,7 @@ import { ProximaAcao } from '../componentes/atividades.tsx';
 import { useMenuRespostas } from '../componentes/respostas.tsx';
 import { CamposContato, EditorEtiquetas, ListaEtiquetas } from '../componentes/etiquetas.tsx';
 import { OrigemContato } from '../componentes/origem.tsx';
+import { AgendadasConversa, ModalAgendar } from '../componentes/programados.tsx';
 import { aplicarVariaveis } from '../../../server/compartilhado/variaveis.ts';
 
 type Aba = 'nao_respondidas' | 'minhas' | 'todas';
@@ -378,6 +379,8 @@ function Thread({ conversaId, aoMudar, painelAberto, alternarPainel }: {
   const cv = carga.dados;
   const [modo, setModo] = useState<'simulada' | 'nota'>('simulada');
   const [texto, setTexto] = useState('');
+  const [agendando, setAgendando] = useState(false);
+  const [versaoAgendadas, setVersaoAgendadas] = useState(0);
   const caixaTexto = useRef<HTMLTextAreaElement>(null);
   const respostas = useMenuRespostas(texto, (r) => {
     setTexto(aplicarVariaveis(r.texto, { nomeContato: cv?.contato.nome ?? null, atendente: sessao.usuario.nome, empresa: sessao.empresa.nome }));
@@ -492,6 +495,9 @@ function Thread({ conversaId, aoMudar, painelAberto, alternarPainel }: {
         {vendo && <Visualizador cv={cv} inicial={vendo} fechar={() => setVendo(null)} />}
 
         {/* A hachura marca só o que é SIMULADO: com o WhatsApp conectado a mensagem sai de verdade. */}
+        <AgendadasConversa conversaId={conversaId} versao={versaoAgendadas} />
+        {agendando && <ModalAgendar conversaId={conversaId} textoInicial={texto} real={cv.canalConectado} fechar={() => setAgendando(false)}
+          aoAgendar={() => { setAgendando(false); setTexto(''); setVersaoAgendadas((v) => v + 1); }} />}
         <form className={`compositor ${modo === 'nota' ? 'modo-nota' : cv.canalConectado ? '' : 'modo-simulado'}`} onSubmit={registrar}>
           <div className="modos" role="group" aria-label="Tipo de registro">
             <button type="button" aria-pressed={modo === 'simulada'} onClick={() => setModo('simulada')}>
@@ -536,6 +542,11 @@ function Thread({ conversaId, aoMudar, painelAberto, alternarPainel }: {
               onClick={() => { setTexto('/'); caixaTexto.current?.focus(); }}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z" /></svg>
             </button>
+            {modo !== 'nota' && (
+              <button type="button" className="btn btn-icone" title="Agendar mensagem" aria-label="Agendar mensagem" onClick={() => setAgendando(true)}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="13" r="8" /><path d="M12 9v4l2.5 2.5M9 2h6" /></svg>
+              </button>
+            )}
             {cv.aceitaMidia && modo !== 'nota' && !texto.trim() ? (
               <button type="button" className="btn btn-primario btn-icone" title="Gravar áudio" aria-label="Gravar áudio"
                 disabled={enviando} onClick={() => void gravacao.iniciar()}>

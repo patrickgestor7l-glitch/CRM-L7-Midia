@@ -20,6 +20,7 @@ import { Carregando } from '../componentes/base.tsx';
 import { SecaoRespostasRapidas } from '../componentes/respostas.tsx';
 import { SecaoCampos, SecaoEtiquetas } from '../componentes/etiquetas.tsx';
 import { SecaoDistribuicao } from '../componentes/distribuicao.tsx';
+import { SecaoCampanhas } from '../componentes/programados.tsx';
 
 type StatusTela =
   | { tipo: 'carregando' }
@@ -272,6 +273,7 @@ export function Configuracoes() {
       </div>
 
       <SecaoDistribuicao />
+      <SecaoCampanhas />
       <SecaoRespostasRapidas />
       <SecaoEtiquetas />
       <SecaoCampos />

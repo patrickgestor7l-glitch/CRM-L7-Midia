@@ -345,3 +345,32 @@ export interface DistribuicaoDTO {
   proximo: { id: string; nome: string } | null;
   usuarios: { id: string; nome: string; papel: Papel; recebeLeads: boolean }[];
 }
+
+// ─────────────────────────── Mensagem agendada e envio em massa ───────────────────────────
+
+export interface EnvioProgramadoDTO {
+  id: string;
+  conversaId: string | null;
+  texto: string;
+  enviarEm: string;
+  estado: 'pendente' | 'processando' | 'enviado' | 'cancelado' | 'falha';
+  autorId: string;
+  autorNome: string | null;
+  erro: string | null;
+}
+
+export interface CampanhaDTO {
+  id: string;
+  nome: string;
+  texto: string;
+  autorNome: string;
+  criadaEm: string;
+  canceladaEm: string | null;
+  total: number;
+  enviados: number;
+  pendentes: number;
+  falhas: number;
+  cancelados: number;
+  proximoEm: string | null;
+  terminaEm: string | null;
+}

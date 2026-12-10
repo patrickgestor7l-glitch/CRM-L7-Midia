@@ -22,3 +22,12 @@ test('saudação pelo horário e variável desconhecida preservada', () => {
   assert.equal(saudacao(new Date(2026, 0, 1, 20)), 'boa noite');
   assert.equal(aplicarVariaveis('{{Saudacao}}, {{cupom}}', d, new Date(2026, 0, 1, 9)), 'bom dia, {{cupom}}');
 });
+
+test('saudação no fuso da empresa, não no relógio do servidor (que pode estar em UTC)', () => {
+  // 11:30 UTC = 08:30 em Brasília.
+  const agora = new Date(Date.UTC(2026, 11, 9, 11, 30));
+  assert.equal(saudacao(agora, 'America/Sao_Paulo'), 'bom dia');
+  // 21:30 UTC = 18:30 em Brasília.
+  assert.equal(saudacao(new Date(Date.UTC(2026, 11, 9, 21, 30)), 'America/Sao_Paulo'), 'boa noite');
+  assert.equal(saudacao(new Date(Date.UTC(2026, 11, 9, 16, 0)), 'America/Sao_Paulo'), 'boa tarde');
+});

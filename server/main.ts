@@ -11,6 +11,7 @@ import { criarApp } from './app.ts';
 import { carregarChaveMestra } from './lib/crypto.ts';
 import { iniciarWorkerEnvio } from './servicos/envio.ts';
 import { iniciarLimpezaCache } from './lib/cache-temporario.ts';
+import { iniciarWorkerProgramados } from './servicos/programados.ts';
 import { log } from './lib/logger.ts';
 
 export async function iniciarServidor(o: { porta?: number; databaseUrl?: string } = {}) {
@@ -71,6 +72,10 @@ export async function iniciarServidor(o: { porta?: number; databaseUrl?: string 
   if (envioReal && chaveMestra) {
     iniciarWorkerEnvio({ uazapi, evolutionGo, evolutionApi, padrao: provedorPadrao }, chaveMestra);
   }
+
+  // Mensagens agendadas e envio em massa: sempre ligado (no demo viram mensagens
+  // simuladas; sem WhatsApp conectado numa empresa real, esperam o número voltar).
+  iniciarWorkerProgramados(envioReal);
 
   // Cópias temporárias de mídia/foto: apaga as vencidas a cada hora (o CRM não acumula arquivos).
   iniciarLimpezaCache();

@@ -7,6 +7,8 @@ export interface DadosVariaveis {
   nomeContato: string | null;
   atendente: string | null;
   empresa: string | null;
+  /** Fuso para a saudação (no servidor, o relógio pode estar em UTC). */
+  fuso?: string;
 }
 
 export const VARIAVEIS: { chave: string; descricao: string }[] = [
@@ -17,8 +19,10 @@ export const VARIAVEIS: { chave: string; descricao: string }[] = [
   { chave: 'saudacao', descricao: 'bom dia / boa tarde / boa noite' },
 ];
 
-export function saudacao(agora: Date = new Date()): string {
-  const h = agora.getHours();
+export function saudacao(agora: Date = new Date(), fuso?: string): string {
+  const h = fuso
+    ? Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: fuso }).format(agora))
+    : agora.getHours();
   return h < 12 ? 'bom dia' : h < 18 ? 'boa tarde' : 'boa noite';
 }
 
@@ -34,7 +38,7 @@ export function aplicarVariaveis(texto: string, d: DadosVariaveis, agora: Date =
     primeiro_nome: nome.split(/\s+/)[0] ?? '',
     atendente: d.atendente?.trim().split(/\s+/)[0] ?? '',
     empresa: d.empresa?.trim() ?? '',
-    saudacao: saudacao(agora),
+    saudacao: saudacao(agora, d.fuso),
   };
   return texto
     .replace(/\{\{\s*([a-z_]+)\s*\}\}/gi, (todo, chave: string) => {

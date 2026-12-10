@@ -46,6 +46,9 @@ import {
 } from './servicos/midia.ts';
 import type { AnexoEnvio } from './servicos/conversas.ts';
 import { resultados } from './servicos/resultados.ts';
+import {
+  agendarMensagem, cancelarAgendada, cancelarCampanha, criarCampanha, listarAgendadas, listarCampanhas, MAX_DESTINATARIOS,
+} from './servicos/programados.ts';
 import { definirRecebeLeads, ligarDistribuicao, obterDistribuicao } from './servicos/distribuicao.ts';
 
 /** Nome de arquivo seguro para o cabeçalho de download. */
@@ -463,6 +466,57 @@ export function registrarRotas(r: Roteador, o: OpcoesRotas): void {
         periodo,
       })),
     };
+  });
+
+  // ───────────────────────── Mensagem agendada e envio em massa ─────────────────────────
+
+  const momentoEnvio = z.string().datetime({ offset: true, message: 'Data e hora inválidas.' });
+
+  r.get('/api/conversas/:id/agendadas', async (c) => ({
+    corpo: await comTenant(ctxDe(c), (db) => listarAgendadas(db, id(c))),
+  }));
+
+  r.post('/api/conversas/:id/agendar', async (c) => {
+    const ctx = ctxDe(c);
+    const d = z.object({ texto: z.string().trim().min(1, 'Escreva a mensagem.').max(4000), enviarEm: momentoEnvio }).strict().parse(c.corpo);
+    return { status: 201, corpo: await comTenant(ctx, (db) => agendarMensagem(db, id(c), d.texto, new Date(d.enviarEm), ctx.usuarioId!)) };
+  });
+
+  r.post('/api/agendadas/:id/cancelar', async (c) => {
+    const ctx = ctxDe(c);
+    const podeTodas = (await obterPapel(ctx)) !== 'atendente';
+    await comTenant(ctx, (db) => cancelarAgendada(db, id(c), ctx.usuarioId!, podeTodas));
+    return { status: 204 };
+  });
+
+  // Envio em massa: só administração/supervisão (decisão de ritmo do Patrick: 10/min).
+  r.get('/api/campanhas', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'ver os envios em massa');
+    return { corpo: await comTenant(ctx, listarCampanhas) };
+  });
+
+  r.post('/api/campanhas', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'fazer envio em massa');
+    const d = z.object({
+      nome: z.string().trim().min(1, 'Dê um nome ao envio.').max(80),
+      texto: z.string().trim().min(1, 'Escreva a mensagem.').max(4000),
+      contatos: z.array(uuid).min(1, 'Escolha ao menos um contato.').max(MAX_DESTINATARIOS, `No máximo ${MAX_DESTINATARIOS} contatos por envio.`),
+      inicioEm: momentoEnvio.nullable().optional(),
+    }).strict().parse(c.corpo);
+    return {
+      status: 201,
+      corpo: await comTenant(ctx, (db) => criarCampanha(db,
+        { nome: d.nome, texto: d.texto, contatoIds: d.contatos, inicioEm: d.inicioEm ? new Date(d.inicioEm) : null }, ctx.usuarioId!)),
+    };
+  });
+
+  r.post('/api/campanhas/:id/cancelar', async (c) => {
+    const ctx = ctxDe(c);
+    exigirAdmin(await obterPapel(ctx), 'cancelar envio em massa');
+    await comTenant(ctx, (db) => cancelarCampanha(db, id(c)));
+    return { status: 204 };
   });
 
   // Distribuição automática de leads: só administração/supervisão configura.

@@ -56,7 +56,7 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
   foram preservados, então restyle se faz lá, sem mexer nas telas. **A
   hachura que marca o que é simulado é trava de honestidade do produto:
   não remova.** Proposta aprovada pelo Patrick antes de aplicar.
-- **226 testes de integração contra Postgres real, 0 falhas; 102
+- **231 testes de integração contra Postgres real, 0 falhas; 103
   unitários; 12/12 no e2e.** Rode `npm run verificar` antes de
   considerar qualquer entrega terminada. Dois bugs que faziam a
   verificação mentir já foram corrigidos (09/12/2026): o `spawn` do
@@ -179,6 +179,19 @@ deliverable de produção — sem gambiarra, sem "depois eu arrumo".
    número real (mensagens antigas seguem `simulada`). Quem inicia vira
    responsável. A resposta que chega com JID sem o nono dígito cai na mesma
    conversa (ingestão casa pelo contato). Testado só com mock da Evolution API.
+   **Mensagem agendada e envio em massa (09/12/2026, aguardando deploy):**
+   tabela `envio_programado` (+ `campanha`); worker `iniciarWorkerProgramados`
+   (sempre ligado) transforma o que venceu em mensagem comum via
+   `registrarMensagem` — nada sai por fora da outbox. **Ritmo do envio em massa:
+   decisão do Patrick, máx. 10/min com intervalo aleatório** (horários nascem
+   4–8 s espaçados e `programado_reivindicar` recusa >10 em 60 s ou <4 s entre
+   envios). Opt-out fica de fora. Sem WhatsApp conectado numa empresa real, nada
+   sai e nada vira simulado: espera 5 min e tenta de novo. Agendar: ícone de
+   relógio na conversa (qualquer um; atendente cancela só as suas). Envio em
+   massa: Contatos → selecionados → "Enviar mensagem" (admin/supervisor);
+   acompanhar/parar em Configurações. Variáveis com saudação no fuso da empresa.
+   Migração 0014; rotas `/api/conversas/:id/{agendar,agendadas}`,
+   `/api/agendadas/:id/cancelar`, `/api/campanhas{,/:id/cancelar}`.
 3. C-12 — registro de eventos de conversão (ainda não iniciado).
 4. CI rodando a suíte de integração a cada commit.
 5. Mídia pela Uazapi e pela Evolution Go (hoje só pela Evolution API).
@@ -262,14 +275,14 @@ npm run demo             # roda local, Postgres embutido, dados de demo
 npm run demo:reset       # idem, zerando os dados
 npm run typecheck        # tsc --noEmit (backend + frontend)
 npm run test:unit        # testes unitários
-npm run test:integracao  # 226 testes contra Postgres real — rode sempre
+npm run test:integracao  # 231 testes contra Postgres real — rode sempre
 npm run test:e2e         # roteiro no Chromium
 npm run verificar        # typecheck + test + e2e — rode antes de entregar
 ```
 
 ### Antes de qualquer entrega
 1. `npm run typecheck` limpo.
-2. `npm run test:integracao` verde (226 testes hoje — se você adicionar
+2. `npm run test:integracao` verde (231 testes hoje — se você adicionar
    funcionalidade, adicione teste; se o número cair, pare e investigue).
 3. Se mudou frontend: `npx vite build web --emptyOutDir` sem erro.
 4. Revisar `git diff` antes de commitar — nenhum `.env`, nenhum token.

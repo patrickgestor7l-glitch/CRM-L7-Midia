@@ -10,6 +10,7 @@ import { ModalNovaOportunidade, ModalNovoContato } from '../componentes/modais.t
 import { ProximaAcao } from '../componentes/atividades.tsx';
 import { CamposContato, EditorEtiquetas, ListaEtiquetas, recarregarEtiquetas, useEtiquetas } from '../componentes/etiquetas.tsx';
 import { OrigemContato } from '../componentes/origem.tsx';
+import { ModalCampanha } from '../componentes/programados.tsx';
 import { GavetaOportunidade, Historico, OpcoesEtapas } from '../componentes/oportunidade.tsx';
 
 export function Contatos() {
@@ -24,6 +25,7 @@ export function Contatos() {
   const [confirmarExclusao, setConfirmarExclusao] = useState(false);
   const [selecionados, setSelecionados] = useState<Set<string>>(new Set());
   const [ocupado, setOcupado] = useState(false);
+  const [enviarMassa, setEnviarMassa] = useState(false);
   useEffect(() => setTermo(busca.get('busca') ?? ''), [busca.get('busca')]);
   useEffect(() => {
     const t = setTimeout(() => {
@@ -157,6 +159,7 @@ export function Contatos() {
               <optgroup label="Tirar etiqueta">{etiquetas.map((e) => <option key={e.id} value={`-${e.id}`}>{e.nome}</option>)}</optgroup>
             </select>
           )}
+          <button className="btn btn-pequeno" disabled={ocupado} onClick={() => setEnviarMassa(true)}>Enviar mensagem</button>
           <button className="btn btn-pequeno" disabled={ocupado} onClick={() => void exportar(true)}>Exportar selecionados</button>
           <button className="btn btn-pequeno btn-perigo" disabled={ocupado} onClick={() => setConfirmarExclusao(true)}>Apagar</button>
           <button className="btn btn-pequeno btn-fantasma" onClick={() => setSelecionados(new Set())}>Limpar seleção</button>
@@ -206,6 +209,8 @@ export function Contatos() {
         </table>
       )}
       {novo && <ModalNovoContato fechar={() => setNovo(false)} />}
+      {enviarMassa && <ModalCampanha contatos={[...selecionados]} fechar={() => setEnviarMassa(false)}
+        aoCriar={() => { setEnviarMassa(false); setSelecionados(new Set()); }} />}
       {importar && <ModalImportarContatos fechar={() => setImportar(false)} aoImportar={() => { sinalizarMudanca(); void carga.recarregar({ silencioso: true }); }} />}
       {confirmarExclusao && (
         <ModalApagarContatos qtd={qtd} fechar={() => setConfirmarExclusao(false)} confirmar={excluir} />
